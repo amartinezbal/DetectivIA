@@ -216,6 +216,8 @@ class TerminalGame:
                 problems.append(f"LEAKED {[i.id for i in check.leaked]}")
             if check.missing:
                 problems.append(f"MISSING {[i.id for i in check.missing]}")
+            if check.invented:
+                problems.append(f"INVENTED {check.invented}")
             lines.append(f"check    {' '.join(problems) or 'ok'}")
         if r.style:
             lines.append(
@@ -223,7 +225,9 @@ class TerminalGame:
                 + (f" | trait: {r.style.trait}" if r.style.trait else "")
             )
         if r.repetition_retry:
-            lines.append("voice    first draft repeated an earlier reply; regenerated")
+            lines.append("voice    a draft repeated an earlier reply; regenerated")
+        if r.language_retry:
+            lines.append("voice    a draft was in the wrong language; regenerated")
         if r.used_fallback_line:
             lines.append("voice    rule-built line used")
         print(dim("\n".join("  [" + line + "]" for line in lines)))

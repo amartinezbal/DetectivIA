@@ -17,3 +17,4 @@ Bear in mind that I want to train the model or models and serve them. But at the
 - Reveal decisions are deterministic (reveal conditions evaluated against `NPCState`, then `engine/policy.py`); the LLM only voices them. Changes to policy/dynamics must keep `tests/test_reveal_rules.py` and the solvability bot in `tests/test_session.py` green: bugs there make cases unsolvable.
 - Local LLM is qwen3:8b on Ollama (`infra/ollama/serve.sh`). Prompt changes should be checked against the real model, not just the fake provider.
 - Checks: `uv run pytest`, `uv run ruff check .`, `uv run mypy packages/core/src backend/src workers/src`, `cd frontend && pnpm typecheck`.
+- Design decisions, architecture and known issues are recorded in `data/tecnical/technical_report.md`; update it when you change something it describes.

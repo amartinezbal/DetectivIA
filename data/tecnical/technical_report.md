@@ -1,0 +1,473 @@
+# DetectivIA: technical report
+
+**State as of 2026-11-11.** A memory refresh: what exists, how it works, and why each
+decision was taken. Read sections 1–2 for the big picture, 11 for the decision log, 13 for
+what to do next.
+
+---
+
+## 1. What the project is
+
+A murder-mystery game played by voice or keyboard. The player interrogates LLM-driven
+characters (NPCs). How you talk to them (kindly, aggressively, with evidence...) decides what
+they reveal. Clearing a case moves you to the next level, and an RL policy will later make
+NPCs harder to crack based on how *you* play.
+
+Each case is a JSON file: victim, killer, motive, means, opportunity, timeline, clues, red
+herrings, and characters with personality, knowledge, secrets and the conditions for
+revealing each piece. Later, one LLM will generate cases and another will check them.
+
+Long-term plan: start on API or local models, then train and serve our own models (vLLM).
+
+## 2. Status snapshot
+
+| Area | State |
+|---|---|
+| Repo, tooling, Docker | Done. uv workspace + pnpm frontend + Compose. One commit (`20d9aa7`, 19:47); later work is uncommitted. |
+| Domain models | Done: case, character, reveal conditions, NPC state, tactics, validation + solvability check. |
+| LLM provider layer | Done: `anthropic`, `openai`(-compatible), `vllm`, `ollama`, `fake`; per-role profiles. |
+| Core game loop | Done and playable in the terminal (`uv run detectivia-play`). |
+| Local model | qwen3:8b on Ollama, on the RTX 3060 (Vulkan backend, see §3). |
+| Tests | 107 passing (fake LLMs, ~2 s). Ruff + strict mypy clean. |
+| Backend API | Skeleton only: `/health`, `/cases`. The game loop is not exposed over HTTP yet. |
+| Workers | Skeleton: one `check_case` job (arq/Redis). |
+| Frontend | Skeleton: Vite + React page listing cases. |
+| Training / RL | Not started. Hooks exist (`StrategyPatch`, `InterrogationTurn` logs). |
+| Voice (STT/TTS) | Not started. `VoiceProfile` exists on characters. |
+| Case generation by LLM | Not started. JSON Schemas are exported for it. |
+
+## 3. Environment and tooling
+
+- **Python 3.11** (`.python-version`), managed by **uv** as a workspace. Root
+  `pyproject.toml` holds shared dev tools (pytest, ruff, mypy) and config.
+- **Node 20 + pnpm 9.15** (enabled via corepack into `~/.local/bin`). Frontend in `frontend/`.
+- **Docker / Compose**: `docker-compose.yml` at the root. One parametrised
+  `infra/docker/python.Dockerfile` builds every Python service (`--build-arg PACKAGE=...`).
+  Services: backend, worker, frontend, redis, postgres, and `vllm` behind `--profile gpu`.
+- **Ruff** with `E501` ignored (the formatter enforces line length, prompt strings stay
+  intact). **mypy strict** with the pydantic plugin.
+
+### Local LLM: Ollama + qwen3:8b
+
+| Fact | Detail |
+|---|---|
+| Install | `~/.local/ollama` (no sudo; the official `.tar.zst` was extracted with Python's `zstandard` because there's no `zstd` binary). Binary linked at `~/.local/bin/ollama`. |
+| Models | `~/.ollama/models`; qwen3:8b ≈ 5.2 GB on disk. |
+| Start | `./infra/ollama/serve.sh`. It isn't a system service, so start it each session. |
+| Server settings | 16k context (Ollama's default context is small and it **silently truncates**), flash attention, q8 KV cache, keep-alive 30 min, 2 parallel slots. |
+| GPU | RTX 3060 12 GB. The model sits 100% on the GPU, using 7.6 GB. |
+| Driver issue | NVIDIA driver **535**. This Ollama's CUDA backend needs **550+**, so it runs on **Vulkan**: still the GPU, somewhat slower. Upgrading the driver (sudo + reboot) would enable CUDA. |
+| Throughput | ~48 tokens/s generation. A game turn takes ~4–10 s (3+ sequential LLM calls). |
+| Why not Docker | Containers can't reach the GPU without the NVIDIA Container Toolkit (needs sudo). |
+| Disk | ~12 GB free. `~/.local/ollama/lib/ollama/cuda_v13` (1.1 GB) is unusable with driver 535 and can be deleted. |
+
+## 4. Repository layout
+
+```
+DetectivIA/
+├── packages/core/            detectivia_core: shared by every Python service
+│   └── src/detectivia_core/
+│       ├── models/           domain models (§5)
+│       ├── llm/              provider abstraction (§6)
+│       ├── engine/           game loop, CLI (§7)
+│       └── schemas.py        JSON Schema export
+├── backend/                  FastAPI (skeleton)
+├── workers/                  arq jobs (skeleton)
+├── training/                 RL / fine-tuning (placeholder; ML deps behind --extra ml)
+├── frontend/                 Vite + React + TS (skeleton)
+├── infra/                    Dockerfiles, ollama/serve.sh
+├── data/cases/               case JSON (ashcombe_manor.json = reference case)
+├── data/tecnical/            this report
+├── instructions.md           player guide
+├── AGENTS.md / CLAUDE.md     project brief + conventions for coding agents
+└── .env / .env.example       configuration (.env is git-ignored)
+```
+
+**Why a separate `packages/core`:** the backend, workers and training all need the same
+models and LLM layer. A shared package avoids services importing each other.
+
+## 5. Domain models (`detectivia_core.models`)
+
+All Pydantic, all on a `DomainModel` base with `extra="forbid"`: an LLM-generated case that
+invents a field **fails loudly** instead of being silently trimmed. IDs are constrained
+slugs (`^[a-z0-9][a-z0-9_\-]*$`) to catch hallucinated references.
+
+### 5.1 Case (`case.py`)
+`Case` = `setting` (with searchable `locations`), `victim`, `truth` (killer, accomplices,
+motive, means, opportunity, full narrative), `timeline` (auto-sorted), `clues`,
+`red_herrings`, `characters`, `solution` (required clue ids + aspects to prove, by default
+motive/means/opportunity).
+
+- `Clue`: kind, optional `location` (searchable) or obtainable only from a character,
+  `implicates`/`exonerates`, `establishes` (motive, means, opportunity, identity,
+  alibi_break), `is_critical`.
+- `RedHerring`: must list `debunked_by` clues, so every false lead is resolvable.
+
+### 5.2 Character (`character.py`)
+- `Personality`: summary, traits, speech style, **Big Five** (also used to derive mood,
+  §8), baseline trust/fear/suspicion, `tactic_susceptibility` (per-tactic multiplier 0–3).
+- `KnowledgeItem`: content (first person, written so it can be spoken verbatim as a fallback),
+  topics (keywords), `disclosure` (volunteered / guarded / secret), `reveal_condition`,
+  optional `clue_id` (revealing it hands the player that clue).
+- `Secret(KnowledgeItem)`: adds `why_hidden`, `cover_story` (the lie told until revealed),
+  optional `red_herring_id`.
+- `Alibi` (a false alibi must state `actual`), `VoiceProfile` (voice id, language,
+  rate), `Portrait` (per-emotion images).
+
+### 5.3 Reveal conditions (`conditions.py`)
+A small JSON rule language, a discriminated union on `type`:
+`threshold` (trust/fear/suspicion gt/gte/lt/lte), `evidence_presented`, `tactic_used`
+(min count), `knowledge_revealed` (chains), `all_of`, `any_of`, `not`, `always`, `never`.
+
+Example: "reveals the argument if trust > 0.6 or confronted with the torn letter" is
+`any_of[threshold trust gt 0.6, evidence_presented torn_letter]`.
+
+Each condition implements:
+- `is_met(state)`: evaluated by the engine at runtime.
+- `can_be_satisfied(available_clues, revealed)`: an optimistic static check for
+  solvability analysis.
+- `references()`: used for integrity checks.
+
+**Key decision:** reveals are decided by deterministic code, never by the LLM. This keeps
+cases solvable, makes the rules testable, and gives RL a clean target.
+
+### 5.4 NPC runtime state (`npc_state.py`)
+`NPCState` (per playthrough, per character): trust/fear/suspicion, emotion, turn count,
+reveal log, `revealed_item_ids`, `revealed_clue_ids`, `evidence_seen`, `tactic_counts`,
+`lied_item_ids`, contradictions caught, bluffs detected, `shutdown_turns_left` (always
+temporary), `patched_strategies`.
+
+`StrategyPatch` is **the RL lever** for difficulty. It can:
+- reduce a tactic's effect (`tactic_resistance`);
+- shift reveal thresholds (`threshold_shift`: raises "high" thresholds, lowers "low" ones);
+- raise bluff detection;
+- add a `prompt_directive` to the NPC's prompt.
+
+Patches never remove evidence paths (tested).
+
+### 5.5 Interrogation taxonomy (`interrogation.py`)
+8 tactics with a description (used in the classifier prompt) and a base effect (Δ trust /
+fear / suspicion):
+
+| Tactic | Base effect (T / F / S) |
+|---|---|
+| empathy | +0.10 / −0.05 / −0.03 |
+| pressure | −0.05 / +0.10 / +0.05 |
+| accusation | −0.15 / +0.10 / +0.15 |
+| evidence | 0 / +0.15 / +0.05 |
+| bluff | 0 / +0.10 / +0.10 (if detected, an extra −0.20 / −0.10 / +0.20) |
+| flattery | +0.05 / 0 / +0.03 |
+| threat | −0.20 / +0.20 / +0.10 |
+| contradiction | −0.05 / +0.15 / +0.10 |
+
+Also `NPCAction` (answer, reveal, deflect, lie, refuse, suspicious) and `InterrogationTurn`
+(the full record of a turn: tactics, delta, action, reply, reveals, lies, leak results). It
+is meant to be persisted as **RL / fine-tuning data**.
+
+### 5.6 Validation and solvability (`validation.py`)
+Runs automatically when a `Case` loads; errors abort loading, warnings are available via
+`case.lint()`.
+- **Integrity checks:** duplicate ids, dangling references, the killer must be a suspect,
+  no clue may exonerate the killer, clue locations must exist.
+- **Solution checks:** the required clues must establish every aspect in `must_establish`,
+  and at least one must implicate the killer.
+- **Solvability (`reachable_clues`):** a fixpoint computation. Start from searchable clues,
+  then repeatedly reveal any item whose condition is satisfiable with what's available.
+  Every required clue must be reachable, and every red herring debunkable. This catches
+  cycles such as "a clue unlocked only by showing that same clue".
+
+### 5.7 Reference case: `data/cases/ashcombe_manor.json`
+1920s manor, Lord Edmund poisoned. Four characters: the wife (secret: wanted a separation),
+the family doctor (the killer: embezzlement, then a confession), the nephew (red herring:
+debts, a false alibi, actually at the pub), the maid (witness, opens up to empathy or to the
+torn letter). 8 clues, 1 red herring. Used by every test.
+
+## 6. LLM layer (`detectivia_core.llm`)
+
+Code only ever calls `get_llm(profile).generate(...)`, `.stream(...)` or
+`.generate_structured(prompt, PydanticModel)`. Never a vendor SDK directly.
+
+- **Providers:**
+  - `anthropic`: official SDK.
+  - `openai`: any OpenAI-compatible API (OpenAI, OpenRouter, Groq...).
+  - `vllm`: own server; switching to it later is a config change.
+  - `ollama`: default `localhost:11434/v1`.
+  - `fake`: tests and offline play.
+- **Config** (`config.py`, pydantic-settings, env prefix `DETECTIVIA_`, nested `__`):
+  - `DETECTIVIA_LLM__*` sets the default config.
+  - `DETECTIVIA_LLM_PROFILES` (JSON) holds partial per-role overrides merged on the default.
+    Roles: `npc`, `classifier`, `judge`, `case_generator`, `case_checker`.
+- **Current `.env`:** provider `ollama`, model `qwen3:8b`, thinking off, timeout 120 s.
+  - **npc:** temperature 0.8, top_p 0.9.
+  - **classifier, judge:** temperature 0.
+- **Thinking off for qwen3:** `reasoning_effort="none"` on Ollama; with vLLM,
+  `chat_template_kwargs.enable_thinking=false`. Measured 0.3 s vs 9 s per call. Ollama's
+  OpenAI endpoint **ignores** `think: false`. Leftover `<think>` blocks are stripped.
+- **No presence_penalty** for qwen3. It pushed Rosa into Spanish (Qwen's docs warn about
+  language mixing). The setting is still supported in config.
+- **Structured output:** sent as `response_format` json_schema (OpenAI-compatible) or
+  `output_config.format` (Anthropic, via `anthropic.transform_schema`). The result is
+  always re-validated with Pydantic, after stripping code fences.
+- **Anthropic specifics:**
+  - Default model `claude-opus-5-5`.
+  - Server-side refusal `fallbacks: "default"` (beta), turned on automatically for models
+    that support it.
+  - Sampling parameters are ignored (current Claude models reject them); `effort` is
+    configurable.
+- **Errors** are mapped to `LLMRateLimitError`, `LLMConnectionError`, `LLMProviderError`,
+  `LLMRefusalError` and `LLMOutputError`. Retries are left to the SDKs.
+
+## 7. The game engine (`detectivia_core.engine`)
+
+`GameSession` holds a playthrough: inventory, searched locations, one `NPCState` and turn
+history per character, a seeded RNG, and the accusation result.
+- `search(location)` adds the clues found there.
+- `talk(character, text, present=[clue ids])` runs one turn.
+- `accuse(Accusation)` ends the game.
+
+### 7.1 Turn pipeline (`GameSession.talk`)
+
+```
+1 classify (LLM) → 2 update state (rules) → 3 policy decides (rules) →
+4 voice (LLM) → 5 checks (code + LLM judge) → commit
+```
+
+**1. Classifier** (`classifier.py`)
+- The LLM returns tactics with confidence, topics, referenced clues and an open-question
+  flag. It is offered a `neutral` label, which the engine drops.
+- Post-processing:
+  - tactics below confidence 0.6 are dropped;
+  - `evidence` from the LLM is ignored (the engine decides it);
+  - topics are restricted to the character's topic vocabulary, plus keyword matches;
+  - a referenced clue counts only if the LLM says so **and** the player's text names it
+    (`mentions_clue`);
+  - an open-question regex supplements the flag.
+- If the LLM fails, a keyword-only classification is used.
+
+**2. Dynamics** (`dynamics.py`)
+- Effect per tactic = base × personality susceptibility × patch resistance × confidence ÷
+  (1 + 0.25 × previous uses of that tactic).
+- Talking about evidence without having or showing any becomes a *bluff*.
+- Bluff detection: a seeded roll against the bluff-detection chance (0.25 by default,
+  patches can raise it).
+- A contradiction only lands fully if the NPC has already lied or evidence is shown;
+  otherwise it counts at ×0.3.
+- Shutdown: suspicion ≥ 0.9 plus a hostile tactic means the NPC refuses for 2 turns, then
+  suspicion is capped at 0.6. Shutdowns always end.
+
+**3. Policy** (`policy.py`, `RulePolicy`)
+
+The guarantees:
+1. Nothing is revealed before its condition is met.
+2. A met item is revealed as soon as the player asks about one of its topics, shows
+   evidence its condition depends on, or asks an open question.
+3. A shutdown blocks everything, but temporarily.
+4. Everything not shareable is listed as `withheld`.
+
+Other rules:
+- At most 2 reveals per turn. Evidence-triggered reveals come first, then secret, then
+  guarded, then volunteered.
+- An unrevealed secret that is asked about gets its cover story (LIE), unless it shares a
+  topic with a guarded or secret reveal in the same turn; then it is DEFLECTED (avoids
+  "I heard nothing" alongside "I heard them argue").
+- Action priority: REVEAL > LIE > DEFLECT (SUSPICIOUS if suspicion ≥ 0.6) > SUSPICIOUS
+  (hostile approach and suspicion ≥ 0.75) > ANSWER.
+- The NPC's mood is chosen here (see §8).
+
+**4. Voice** (`voice.py`)
+- **The system prompt** holds the stable parts:
+  - persona, setting and synopsis;
+  - personality and speech style;
+  - the reply language;
+  - public events and the list of people in the house ("never mention other names");
+  - the claimed alibi;
+  - facts the NPC may talk about, marked "already told" where relevant;
+  - patch directives, mood and levels, and rules (spoken dialogue only, 1–4 sentences, no
+    invented facts, no repeating).
+- **The turn note** holds this turn's orders and is appended to the *latest user
+  message* as a "[Director's note...]". Small models follow the most recent text best;
+  in the system prompt, Hale's earlier denials outweighed an order to confess. It contains:
+  - the action;
+  - what must be revealed;
+  - the cover story (facts to keep, words to vary);
+  - topics to avoid;
+  - the language;
+  - the mood shift;
+  - the delivery style and a trait to show;
+  - recent replies not to echo;
+  - retry hints.
+- **Withheld facts are never put in the prompt**: the model can't leak what it doesn't
+  know.
+- The history sent is the last 10 exchanges with this NPC.
+
+**5. Checks** (`variety.py` and `leak_check.py`), in order:
+1. *Language guard* (code): a function-word vote catches a reply in the wrong language.
+2. *Repetition guard* (code): too close to one of the last 3 replies (similarity ≥ 0.6, or
+   the same first 5 words).
+   - Up to 2 cheap regenerations, shared between these two guards.
+   - If a reply is still repeating, the least repetitive draft is kept.
+   - If it is still in the wrong language, a fallback line is used.
+3. *LLM judge*, one call, which returns:
+   - `leaked`: withheld facts the reply states or implies;
+   - `conveyed`: decided reveals actually said (anything not listed counts as missing);
+   - `invented`: made-up claims.
+
+   Every judge claim must carry a **quote**, verified to be in the reply (normalized, at
+   least 8 characters). Invented claims also only count if *specific*: a name unknown to
+   the case, or a time. The judge gets what the NPC can legitimately know (public events,
+   its alibi, the cast, evidence just shown, the detective's words).
+   - One retry with targeted hints.
+   - If a leak or invention persists, a varied rule-built fallback line is used.
+   - If a reveal is still missing, its first-person content is appended to the reply.
+   - If the judge fails, the reply is allowed through (fail open).
+
+**Commit:** record reveals (the clue goes into the inventory), record lies, set the emotion,
+and append the `InterrogationTurn`.
+
+### 7.2 Accusation scoring (`scoring.py`)
+- Wrong suspect: **0** and the case is failed.
+- Right suspect: 50 points, plus:
+  - motive: 20 (10 if partial);
+  - method: 20 (10 if partial);
+  - evidence: up to 10, by the share of required clues cited *and held*.
+- Motive and method are graded by the judge LLM; without one, a word-overlap heuristic.
+- Ranks: ≥ 90 Master detective, ≥ 70 Inspector, otherwise Constable.
+
+### 7.3 Terminal CLI (`cli.py`)
+`uv run detectivia-play [case.json] [--debug] [--seed N]`.
+- Commands: `/cast /talk /locations /search /inv /show /state /debug /accuse /help /quit`.
+- At startup it checks the LLM with a tiny call and prints a hint if Ollama isn't running.
+- `--debug` prints each turn's tactics, topics, delta, action, style, retries and checks.
+
+## 8. NPC variety and coherence
+
+Goal: NPCs shouldn't repeat themselves, but should stay true to their personality and state.
+
+**Finding:** sampling alone (temperature 0.8 plus a presence penalty) only swapped synonyms
+("terrible" → "dreadful"). Variety therefore comes from the character:
+
+- **Delivery per turn:** chosen from a pool keyed by the NPC's mood (for example nervous:
+  "stumble over the first words", "over-explain a harmless detail"...). It is never the
+  same twice in a row, uses the seeded RNG, and controls how things are said, never what.
+- **Trait per turn:** one of the character's traits to let show.
+- **Mood from state and personality:**
+  - *timidity* = agreeableness + neuroticism − extraversion; at 1.0 or above, hostility
+    frightens, below it angers. Rosa scores 1.3 (cowers); Margaret 0.4 and Hale 0.5
+    (bristle).
+  - fear ≥ 0.5 shows as nervous; suspicion ≥ 0.5 as defensive; trust ≥ 0.6 as calm.
+- **Mood continuity:** the turn note says "your mood shifted from X to Y".
+- **Memory:** the last 3 replies are listed as "don't reuse this wording or opening", and
+  facts already given are marked as told.
+- Measured on qwen3 (Thomas asked the same question 4×): maximum pairwise word similarity
+  dropped from **0.65** to about **0.5–0.6**, with every reply keeping the same alibi facts
+  in his own slang.
+
+## 9. Tests (`packages/core/tests`, 107)
+
+| File | Covers |
+|---|---|
+| `test_models.py` | Case loading, integrity errors, unsolvable cycles, undebunkable herrings, conditions, patches, JSON round trips, schema export |
+| `test_llm.py` | Provider selection by config, profile merging, request shapes (Anthropic fallbacks, OpenAI and vLLM params), structured output |
+| `test_reveal_rules.py` | Each reveal rule, threshold edges, chains, the per-turn cap, evidence priority, lie vs deflect, shutdown and recovery, patches, dynamics. Also **fuzzed invariants** over 1,000 random states. |
+| `test_session.py` | Full pipeline with fakes, evidence presentation, leak, missing-reveal and quote logic, accusation scoring. Also a **solvability bot** that plays the case through the real engine and must obtain every clue the validator says is reachable. |
+| `test_variety.py` | Repetition detector, delivery choice, mood mapping, cast list, invented-fact filter, language guard, sampling params |
+
+Test helpers: `FakeProvider` (queued replies or a default), and `FairJudge` (a fake judge
+that confirms every required reveal by quoting the reply).
+
+**Rule:** changes to the policy or dynamics must keep `test_reveal_rules.py` and the
+solvability bot green. Prompt changes must also be tried against the real model, because
+every bug in §10 passed the fake-LLM tests.
+
+## 10. Bugs found by playing against the real model (all fixed and regression-tested)
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| Rosa revealed a secret in reply to a greeting; Hale confessed to "You did it!" | The classifier listed every held clue as "referenced" on every turn | A clue counts only if the player's text names it; the LLM can't emit `evidence` |
+| Every neutral question was labeled `pressure 1.0` | The model always picked some tactic | An explicit `neutral` option plus few-shot examples |
+| One reply told to both reveal and deny the argument | The policy combined a reveal and a cover story on the same topic | The conflicting cover story is deflected instead |
+| A regeneration suppressed the reveal | The avoid-list included the topic being revealed | Allowed topics are subtracted from the avoid-list |
+| The judge flagged greetings; it passed a denial as a confession | 8B judge noise | Exact quotes, verified in code |
+| Hale ignored the order to confess | Earlier denials in the history outweighed the system prompt | The turn's orders moved to the end of the latest message |
+| NPCs repeated the same sentence | No variety in the prompt; sampling only swapped words | §8 variety system plus the repetition guard |
+| Rosa replied entirely in Spanish, with wrong facts | Speech style mentions Spanish; the presence penalty made it worse | Language rule, code guard, presence penalty removed |
+| Rosa invented "Lady Beatrice" | Nothing checked for fabrication | Cast list in the prompt; the judge's `invented` check, kept to specific claims only |
+
+## 11. Decision log
+
+| Decision | Why | Alternatives rejected |
+|---|---|---|
+| uv workspace + shared `packages/core` | One source of models and the LLM layer for every service | Services importing each other |
+| Pydantic with `extra="forbid"` | LLM-generated cases must fail loudly | Lenient parsing |
+| Reveal conditions as a JSON rule language, evaluated in code | Solvability guaranteed; testable; RL target | Letting the LLM decide what to reveal |
+| Static solvability fixpoint at load time | Catches unsolvable generated cases before play | Relying only on a checker LLM |
+| Temporary shutdowns | A permanent refusal could make a case unsolvable | Permanent "lawyer up" |
+| Provider abstraction from day one | Moving to our own vLLM model is a config change | Direct SDK calls |
+| Local qwen3:8b on Ollama | Free, local, fits 12 GB with 16k context | 14b (VRAM and disk too tight) |
+| Native Ollama, not Docker | No GPU in Docker without sudo-installed toolkit | Ollama container |
+| qwen3 thinking off | ~10× faster | Thinking on for the judge (too slow per turn) |
+| Withheld facts never in the voice prompt | Can't leak what it doesn't know | Telling it secrets and asking it not to say them |
+| Judge claims need verified quotes | Small judges hallucinate verdicts | Trusting the judge's ids |
+| Fail open if the judge errors | A broken judge shouldn't block every reply | Fail closed |
+| Turn orders in the latest message | Small models follow recent text best | All instructions in the system prompt |
+| Variety from mood and personality, not noise | Coherent variety; sampling alone didn't work | Higher temperature or penalties |
+| Code guards (language, repetition) before the judge | Cheap and deterministic | More LLM checks |
+| Classifier and judge at temperature 0 | Consistent judgments | Model default 0.6 |
+
+## 12. Known issues and limitations
+
+- **Latency:** ~4–10 s per turn (classifier, voice, judge in sequence, plus retries). CUDA
+  (driver ≥ 550) would help, as would trimming prompts or a smaller classifier model.
+- **Judge is an 8B model:** it still misses some subtle cases. For example, Hale's "I never
+  meant to kill him" one turn before he confesses, and small invented details such as
+  Thomas "told Rosa I was going to sleep". Only specific names and times are enforced.
+- **Classifier:** occasionally misses a tactic (one flattery line in eight), and topics can
+  be over-generated.
+- **Embellishment:** characters add small details ("in the hall" instead of the study).
+- **Reveal pacing:** a met item needs a matching topic, evidence or an open question. Mostly
+  fine, but it depends on the topic keywords written in the case.
+- **Docker services can't reach Ollama yet:** `extra_hosts` is set, but Ollama binds to
+  127.0.0.1 and this is untested (see `.env.example`).
+- The backend doesn't expose the game; the frontend only lists cases.
+
+## 13. Suggested next steps
+
+1. **Commit** the work since `20d9aa7` (variety and language guards).
+2. **Expose the engine over HTTP/WebSocket** in the backend (session store in Redis or
+   Postgres) and build the character-selection UI in the frontend.
+3. **Persist `InterrogationTurn`s**: this is the RL and fine-tuning dataset.
+4. **Voice:** STT (e.g. Whisper) in, TTS out using `VoiceProfile`. The judge-before-speak
+   design means replies can't be streamed to TTS until they've been checked.
+5. **Case generator + checker pipeline** in workers: generator LLM → `Case` validation +
+   `reachable_clues` → checker LLM → publish.
+6. **RL difficulty:** a policy that emits `StrategyPatch`es between levels from the logged
+   turns.
+7. **Performance:** upgrade the NVIDIA driver (CUDA); consider running the classifier and a
+   prefetch in parallel; profile prompt sizes.
+8. **Fine-tune an NPC model** on good turns and serve it via vLLM. It's a config switch
+   (`DETECTIVIA_LLM_PROFILES`).
+
+## 14. Quick reference
+
+```bash
+./infra/ollama/serve.sh                       # start the local LLM (keep running)
+uv run detectivia-play --debug                # play with the engine trace
+uv run pytest                                 # 107 tests, ~2 s, no LLM needed
+uv run ruff check . && uv run mypy packages/core/src backend/src workers/src
+uv run python -m detectivia_core.schemas frontend/src/generated/schemas   # export schemas
+docker compose up --build                     # full stack (backend/worker/frontend/redis/postgres)
+ollama ps                                     # confirm the model is on the GPU
+```
+
+**Where to tune:**
+
+| What | Where |
+|---|---|
+| Tactic effects | `models/interrogation.py` (`TACTICS`) |
+| Repeat decay, shutdown | `engine/dynamics.py` |
+| Reveal cap, suspicion thresholds, mood | `engine/policy.py` |
+| Delivery styles, repetition and language thresholds | `engine/variety.py` |
+| Prompt wording | `engine/voice.py`, `engine/classifier.py`, `engine/leak_check.py` |
+| Retry budget | `engine/session.py` (`MAX_STYLE_RETRIES`) |
+| Scoring | `engine/scoring.py` |
+| Models and sampling per role | `.env` |

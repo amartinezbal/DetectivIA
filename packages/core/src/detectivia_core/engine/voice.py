@@ -43,6 +43,20 @@ _ACTION_INSTRUCTIONS = {
 }
 
 
+_LANGUAGES = {
+    "en": "English",
+    "es": "Spanish",
+    "fr": "French",
+    "de": "German",
+    "it": "Italian",
+    "pt": "Portuguese",
+}
+
+
+def language_name(code: str) -> str:
+    return _LANGUAGES.get(code.split("-")[0].lower(), code)
+
+
 def describe_level(value: float) -> str:
     return (
         "very low"
@@ -96,7 +110,15 @@ class NPCVoice:
             f"Your relationship to {case.victim.name}: {character.relationship_to_victim}.",
             f"PERSONALITY: {p.summary} Traits: {', '.join(p.traits)}.",
             f"HOW YOU SPEAK: {p.speech_style}",
+            f"LANGUAGE: always reply in {language_name(character.voice.language)}. At most an "
+            "occasional single word from another language, never a whole sentence.",
             f"PUBLICLY KNOWN EVENTS:\n{public_events}",
+            "PEOPLE IN THE HOUSE TONIGHT (there is nobody else; never mention other names):\n"
+            + "\n".join(
+                f"- {c.name}: {c.relationship_to_victim}"
+                for c in case.characters
+                if c.id != character.id
+            ),
         ]
         if character.alibi:
             sections.append(f"WHAT YOU SAY YOU WERE DOING: {character.alibi.claimed}")
@@ -126,6 +148,8 @@ class NPCVoice:
         avoid_topics: Sequence[str] = (),
         insist_on: Sequence[str] = (),
         repeated: str | None = None,
+        retract: Sequence[str] = (),
+        wrong_language: bool = False,
     ) -> str:
         """This turn's orders. Appended to the latest message rather than the system prompt:
         small models follow the most recent text best, and earlier denials in the history
@@ -146,6 +170,13 @@ class NPCVoice:
             topics = sorted({t for i in decision.deflect for t in i.topics})
             turn.append(f"Give nothing away about: {', '.join(topics)}.")
         if style:
+            language = language_name(style.language)
+            if wrong_language:
+                turn.append(
+                    f"Your previous attempt was not in {language}. Reply in {language} only."
+                )
+            else:
+                turn.append(f"Reply in {language}.")
             if style.previous_emotion and style.previous_emotion is not decision.emotion:
                 turn.append(
                     f"Your mood has shifted from {style.previous_emotion.value} to "
@@ -163,6 +194,11 @@ class NPCVoice:
             turn.append(
                 f'Your last attempt was nearly the same as "{_clip(repeated)}". '
                 "Say it in a clearly different way."
+            )
+        if retract:
+            turn.append(
+                "Your previous attempt made things up that you don't actually know. Do not "
+                "claim these again:\n" + "\n".join(f'- "{_clip(q)}"' for q in retract)
             )
         if insist_on:
             turn.append(
@@ -186,6 +222,8 @@ class NPCVoice:
         avoid_topics: Sequence[str] = (),
         insist_on: Sequence[str] = (),
         repeated: str | None = None,
+        retract: Sequence[str] = (),
+        wrong_language: bool = False,
     ) -> str:
         messages: list[Message] = []
         for turn in history[-HISTORY_TURNS:]:
@@ -195,7 +233,9 @@ class NPCVoice:
         if shown:
             shown_text = "; ".join(f"{c.name}: {c.description}" for c in shown)
             content += f"\n\n[The detective shows you: {shown_text}]"
-        content += "\n\n" + self.turn_note(decision, style, avoid_topics, insist_on, repeated)
+        content += "\n\n" + self.turn_note(
+            decision, style, avoid_topics, insist_on, repeated, retract, wrong_language
+        )
         messages.append(Message.user(content))
 
         response = await self.llm.generate(

@@ -13,12 +13,17 @@ from detectivia_core.llm.providers.fake import FakeProvider
 from detectivia_core.models import Case, NPCAction, Tactic, reachable_clues
 
 
-def verdict(leaked: dict[str, str] | None = None, conveyed: dict[str, str] | None = None) -> str:
+def verdict(
+    leaked: dict[str, str] | None = None,
+    conveyed: dict[str, str] | None = None,
+    invented: list[str] | None = None,
+) -> str:
     """Judge output; quotes must appear in the reply being judged."""
     return json.dumps(
         {
             "leaked": [{"id": i, "quote": q} for i, q in (leaked or {}).items()],
             "conveyed": [{"id": i, "quote": q} for i, q in (conveyed or {}).items()],
+            "invented": [{"quote": q} for q in (invented or [])],
         }
     )
 
@@ -33,6 +38,7 @@ class FairJudge(FakeProvider):
     async def generate(self, prompt, **kwargs) -> LLMResponse:  # type: ignore[override]
         if self.responses:
             return await super().generate(prompt, **kwargs)
+        self.calls.append({"messages": to_messages(prompt), **kwargs})
         text = to_messages(prompt)[-1].content
         reply = text.split('"""')[1]
         section = text.split("supposed to convey in this reply:\n")[1].split("\n\n")[0]

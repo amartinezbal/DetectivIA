@@ -5,7 +5,9 @@ from the character instead:
 
 * each turn picks a *delivery* (how to say it) from a pool keyed by the NPC's current
   mood, never the same one twice in a row, and one personality trait to let show;
-* a repetition detector rejects replies too close to what the NPC already said.
+* a repetition detector rejects replies too close to what the NPC already said;
+* a language guard rejects replies in the wrong language (qwen3 drifts into a character's
+  native language, e.g. Spanish for Rosa, and garbles facts while doing so).
 
 What the NPC says (facts, reveals, cover stories) is still decided by the policy. Only the
 how changes.
@@ -114,6 +116,7 @@ class TurnStyle:
 
     delivery: str
     trait: str | None = None
+    language: str = "en"
     previous_emotion: Emotion | None = None
     recent_replies: list[str] = field(default_factory=list)
 
@@ -131,13 +134,15 @@ def choose_style(
     return TurnStyle(
         delivery=rng.choice(pool),
         trait=rng.choice(traits) if traits else None,
+        language=character.voice.language,
         previous_emotion=previous_emotion,
         recent_replies=list(recent_replies[-RECENT_REPLIES:]),
     )
 
 
 def _words(text: str) -> list[str]:
-    return re.findall(r"[a-z']+", text.lower())
+    # Unicode letters (keeps "está", "señor" whole), with inner apostrophes ("didn't").
+    return re.findall(r"[^\W\d_]+(?:'[^\W\d_]+)*", text.lower().replace("\u2019", "'"))
 
 
 def repeated_reply(reply: str, recent: Sequence[str]) -> str | None:
@@ -162,3 +167,50 @@ def fallback_choice(action: NPCAction, rng: random.Random, avoid: Sequence[str] 
     pool = _FALLBACKS.get(action, _FALLBACKS[NPCAction.ANSWER])
     fresh = [line for line in pool if line not in avoid] or list(pool)
     return rng.choice(fresh)
+
+
+def least_repetitive(drafts: Sequence[str], recent: Sequence[str]) -> str:
+    """Of several drafts that all repeat something, keep the one least like the past."""
+
+    def worst_overlap(draft: str) -> float:
+        words = _words(draft)
+        return max((SequenceMatcher(None, words, _words(r)).ratio() for r in recent), default=0.0)
+
+    return min(drafts, key=worst_overlap)
+
+
+# Frequent function words per language. Majority vote over a reply; short words shared
+# between languages ("a", "no", "me") are left out.
+_STOPWORD_TEXT = {
+    "en": "the and was were you that with have this what his her she they i'm it's don't didn't not but would",
+    "es": "el la los las que y en lo se estaba una pero por con del para está fue esto nada qué cómo también muy",
+    "fr": "le les des est une pas que je vous était avec mais pour sur dans très rien",
+    "de": "der die das und ist nicht ich sie war mit aber auch ein eine sehr nichts",
+    "it": "il che non era una della sono anche ma per con gli molto niente",
+    "pt": "o os que não uma mas por com estava para ele ela muito nada também",
+}
+_STOPWORDS = {lang: frozenset(words.split(" ")) for lang, words in _STOPWORD_TEXT.items()}
+_MIN_LANGUAGE_HITS = 3
+
+
+def detect_language(text: str) -> str | None:
+    """Best-guess language code, or None if the text is too short to tell.
+
+    Three marker words decide it; for short replies two are enough when no other language
+    has any ("Señor, no escuché nada. Estaba ocupada..." has only two Spanish markers).
+    """
+    words = _words(text)
+    scores = {lang: sum(w in stop for w in words) for lang, stop in _STOPWORDS.items()}
+    ranked = sorted(scores, key=lambda lang: scores[lang], reverse=True)
+    best, runner_up = scores[ranked[0]], scores[ranked[1]]
+    if best >= _MIN_LANGUAGE_HITS or (best >= 2 and runner_up == 0):
+        return ranked[0]
+    return None
+
+
+def wrong_language(reply: str, expected: str) -> bool:
+    expected = expected.split("-")[0].lower()
+    if expected not in _STOPWORDS:
+        return False
+    detected = detect_language(reply)
+    return detected is not None and detected != expected

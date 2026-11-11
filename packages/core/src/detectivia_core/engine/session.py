@@ -8,6 +8,7 @@ Each ``talk`` runs the full turn pipeline:
 from __future__ import annotations
 
 import random
+import re
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -33,12 +34,19 @@ from .dynamics import StateUpdate, apply_turn
 from .leak_check import LeakChecker, LeakCheckResult
 from .policy import NPCDecision, Policy, RulePolicy
 from .scoring import Accusation, AccusationScore, score_accusation
-from .variety import TurnStyle, choose_style, repeated_reply
+from .variety import (
+    TurnStyle,
+    choose_style,
+    least_repetitive,
+    repeated_reply,
+    wrong_language,
+)
 from .voice import NPCVoice, fallback_line
 
-# Voice attempts per turn: the first, at most one retry for repeating itself, and at most
-# one retry for a failed leak/reveal check.
-MAX_VOICE_ATTEMPTS = 3
+# Voice attempts per turn: the first, up to two cheap "style" retries (wrong language or
+# repeating itself; detected in code), and one retry for a failed judge check.
+MAX_STYLE_RETRIES = 2
+MAX_VOICE_ATTEMPTS = 1 + MAX_STYLE_RETRIES + 1
 
 
 class GameError(Exception):
@@ -57,6 +65,8 @@ class TurnResult:
     style: TurnStyle | None = None
     # A draft was too close to something the NPC already said and was regenerated.
     repetition_retry: bool = False
+    # A draft was in the wrong language and was regenerated.
+    language_retry: bool = False
 
     @property
     def reply(self) -> str:
@@ -88,6 +98,8 @@ class GameSession:
         }
         self.history: dict[str, list[InterrogationTurn]] = {c.id: [] for c in case.characters}
         self._last_delivery: dict[str, str] = {}
+        # Every word of every proper name in the case, for the judge's invented-fact filter.
+        self._known_names = _name_words(case)
         self.inventory: dict[str, Clue] = {}
         self.searched: set[str] = set()
         self.result: AccusationScore | None = None
@@ -205,6 +217,7 @@ class GameSession:
             used_fallback_line=voiced.used_fallback,
             style=style,
             repetition_retry=voiced.repetition_retry,
+            language_retry=voiced.language_retry,
         )
 
     async def _voice_checked(
@@ -222,8 +235,14 @@ class GameSession:
         out = _Voiced()
         avoid: list[str] = []
         insist: list[str] = []
+        retract: list[str] = []
         repeated: str | None = None
         judge_retry_used = False
+        known = self._known_context(character_id, text, shown)
+
+        wrong_lang = False
+        style_retries = 0
+        repeating_drafts: list[str] = []
 
         for _attempt in range(MAX_VOICE_ATTEMPTS):
             try:
@@ -238,23 +257,44 @@ class GameSession:
                     avoid_topics=avoid,
                     insist_on=insist,
                     repeated=repeated,
+                    retract=retract,
+                    wrong_language=wrong_lang,
                 )
             except LLMError:
                 break
             if not reply:
                 continue
-            out.reply = reply
-            # Cheap check first: no LLM call needed to spot a repeat.
+
+            # Cheap checks first (no LLM call): language, then repetition.
+            wrong_lang = wrong_language(reply, style.language)
+            if wrong_lang:
+                out.language_retry = True
+                if style_retries < MAX_STYLE_RETRIES:
+                    style_retries += 1
+                    continue
+                break  # never voice a reply the player may not understand
             duplicate = repeated_reply(reply, recent)
-            if duplicate and not out.repetition_retry:
+            if duplicate:
                 out.repetition_retry = True
-                repeated = duplicate
-                continue
+                repeating_drafts.append(reply)
+                if style_retries < MAX_STYLE_RETRIES:
+                    style_retries += 1
+                    repeated = duplicate
+                    continue
+                reply = least_repetitive(repeating_drafts, recent)
             repeated = None
+            out.reply = reply
+
             if self.leak_checker is None:
                 return out
             check = await self.leak_checker.check(
-                character.name, reply, decision.withheld, decision.shareable, decision.reveal
+                character.name,
+                reply,
+                decision.withheld,
+                decision.shareable,
+                decision.reveal,
+                known=known,
+                known_names=self._known_names,
             )
             out.checks.append(check)
             if check.ok or judge_retry_used:
@@ -267,9 +307,10 @@ class GameSession:
             if check.leaked and not avoid:
                 avoid = ["anything you were not told to say"]
             insist = [i.content for i in check.missing]
+            retract = check.invented
 
         last = out.checks[-1] if out.checks else None
-        if not out.reply or (last and last.leaked):
+        if not out.reply or (last and (last.leaked or last.invented)):
             out.reply = fallback_line(decision, self.rng, avoid=recent)
             out.used_fallback = True
         elif last and last.missing:
@@ -278,6 +319,22 @@ class GameSession:
             out.reply = " ".join([out.reply, *(i.content for i in last.missing)])
             out.used_fallback = True
         return out
+
+    def _known_context(self, character_id: str, text: str, shown: list[Clue]) -> list[str]:
+        """What the character may legitimately refer to besides its knowledge items."""
+        character = self.case.character(character_id)
+        known = [
+            f"{e.time:%H:%M} {e.description}" for e in self.case.timeline if e.is_public_knowledge
+        ]
+        known += [
+            f"{c.name} is in the house ({c.relationship_to_victim})" for c in self.case.characters
+        ]
+        known.append(f"The victim: {self.case.victim.name}, {self.case.victim.cause_of_death}")
+        if character.alibi:
+            known.append(f"{character.name}'s own account: {character.alibi.claimed}")
+        known += [f"Evidence just shown: {c.name}: {c.description}" for c in shown]
+        known.append(f'The detective just said: "{text}"')
+        return known
 
     # --- accusation -------------------------------------------------------------------
 
@@ -301,3 +358,10 @@ class _Voiced:
     checks: list[LeakCheckResult] = field(default_factory=list)
     used_fallback: bool = False
     repetition_retry: bool = False
+    language_retry: bool = False
+
+
+def _name_words(case: Case) -> set[str]:
+    texts = [c.name for c in case.characters] + [case.victim.name, case.setting.place]
+    texts += [*case.setting.locations, case.setting.era]
+    return {w.lower() for t in texts for w in re.findall(r"[^\W\d_]+", t.replace("_", " "))}

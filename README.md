@@ -39,7 +39,8 @@ defined by a JSON file, and an RL policy makes NPCs harder to crack as you clear
 uv run detectivia-play             # or: uv run detectivia-play data/cases/x.json --debug
 ```
 
-Full player guide: [instructions.md](instructions.md). In short: `/talk rosa`, then just type. Use `/search study`, `/show torn_letter Explain this.` and
+Full player guide: [instructions.md](instructions.md). How everything works and why:
+[data/tecnical/technical_report.md](data/tecnical/technical_report.md). In short: `/talk rosa`, then just type. Use `/search study`, `/show torn_letter Explain this.` and
 `/accuse`. `--debug` (or `/debug`) prints the engine trace for each turn.
 
 ### The turn pipeline (`detectivia_core.engine`)
@@ -49,8 +50,8 @@ Full player guide: [instructions.md](instructions.md). In short: `/talk rosa`, t
 | 1. Classify the approach | `classifier.py` | LLM labels tactics/topics. Output is filtered to closed vocabularies, and a clue only counts as referenced if the text names it. Keyword fallback. |
 | 2. Update NPC state | `dynamics.py` | Rules: tactic effect × personality × patches, repeat decay, bluff detection, temporary shutdowns |
 | 3. Decide | `policy.py` | Rules: reveal / answer / lie / deflect / suspicious / refuse. Reveals only when the condition is met **and** the player asks, shows evidence, or asks openly. |
-| 4. Voice | `voice.py` | LLM speaks in character. Withheld facts are never in its prompt. |
-| 5. Verify | `leak_check.py` | LLM judge: no withheld fact leaked, and every decided reveal actually said. Claims need exact quotes, verified in code. One regeneration, then a rule-built line. |
+| 4. Voice | `voice.py`, `variety.py` | LLM speaks in character. Withheld facts are never in its prompt. Each turn picks a delivery from the NPC's mood and a personality trait to show; recent replies are listed so it doesn't echo them. |
+| 5. Verify | `variety.py`, `leak_check.py` | In code: wrong language or repeating itself means regenerate (up to 2 times). LLM judge: nothing withheld leaked, every decided reveal said, no invented names or times. Judge claims need exact quotes, verified in code. One judge retry, then a rule-built line. |
 
 Accusation scoring (`scoring.py`): correct killer 50, motive 20, method 20 (LLM-graded;
 partial gets half), key evidence cited 10.

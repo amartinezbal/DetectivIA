@@ -25,9 +25,9 @@ from ..models import (
     KnowledgeItem,
     NPCAction,
     NPCState,
+    Personality,
     ReferenceKind,
     Secret,
-    Tactic,
 )
 from .classifier import Classification
 from .dynamics import HOSTILE_TACTICS
@@ -80,7 +80,11 @@ class RulePolicy:
                 action=NPCAction.REFUSE,
                 shareable=already,
                 withheld=[i for i in items if i.id not in state.revealed_item_ids],
-                emotion=Emotion.ANGRY if state.suspicion >= state.fear else Emotion.AFRAID,
+                emotion=(
+                    Emotion.AFRAID
+                    if timidity(character.personality) >= TIMID_AT or state.fear > state.suspicion
+                    else Emotion.ANGRY
+                ),
             )
 
         pending = state.pending_items(character)  # condition met, not yet revealed
@@ -170,19 +174,38 @@ class RulePolicy:
         )
 
 
+# timidity >= this: hostility frightens the character; below it, hostility angers them.
+TIMID_AT = 1.0
+
+
+def timidity(personality: Personality) -> float:
+    """How a character takes hostility: high = cowers, low = bristles."""
+    p = personality
+    return p.agreeableness + p.neuroticism - p.extraversion
+
+
 def _emotion(
     action: NPCAction, state: NPCState, character: Character, classification: Classification
 ) -> Emotion:
+    """Mood from state *and* personality, so the same push lands differently on a timid
+    maid than on a proud aristocrat."""
+    p = character.personality
+    timid = timidity(p) >= TIMID_AT
+    hostile = bool(HOSTILE_TACTICS & {t.tactic for t in classification.tactics})
     if state.fear >= 0.7:
         return Emotion.AFRAID
+    if hostile:
+        return Emotion.AFRAID if timid or state.fear >= 0.5 else Emotion.ANGRY
     if action is NPCAction.SUSPICIOUS:
         return Emotion.DEFENSIVE
-    if action is NPCAction.LIE:
-        return Emotion.NERVOUS if character.personality.neuroticism >= 0.5 else Emotion.CALM
     if action is NPCAction.REVEAL:
         return Emotion.RELIEVED if state.trust >= 0.6 else Emotion.NERVOUS
-    if classification.confidence(Tactic.ACCUSATION) or classification.confidence(Tactic.THREAT):
-        return Emotion.ANGRY
+    if action is NPCAction.LIE:
+        return Emotion.NERVOUS if p.neuroticism >= 0.5 or state.fear >= 0.5 else Emotion.CALM
+    if state.suspicion >= 0.5:
+        return Emotion.DEFENSIVE
+    if state.fear >= 0.5:
+        return Emotion.NERVOUS
     if state.trust >= 0.6:
         return Emotion.CALM
     return Emotion.NEUTRAL
