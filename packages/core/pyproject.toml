@@ -1,0 +1,21 @@
+[project]
+name = "detectivia-core"
+version = "0.1.0"
+description = "DetectivIA shared domain models (case, character, NPC state, tactics) and LLM provider layer"
+requires-python = ">=3.11"
+dependencies = [
+    "pydantic>=2.9",
+    "pydantic-settings>=2.6",
+    "anthropic>=2.8",
+    "openai>=3.0",
+]
+
+[project.scripts]
+detectivia-play = "detectivia_core.engine.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/detectivia_core"]

@@ -1,0 +1,216 @@
+{
+  "$defs": {
+    "Emotion": {
+      "description": "Displayed emotional state; drives portrait expression and TTS style.",
+      "enum": [
+        "neutral",
+        "calm",
+        "nervous",
+        "defensive",
+        "angry",
+        "afraid",
+        "sad",
+        "relieved",
+        "smug"
+      ],
+      "title": "Emotion",
+      "type": "string"
+    },
+    "InputMode": {
+      "enum": [
+        "voice",
+        "text"
+      ],
+      "title": "InputMode",
+      "type": "string"
+    },
+    "PlayerAction": {
+      "additionalProperties": false,
+      "description": "What the player did this turn, before interpretation.",
+      "properties": {
+        "text": {
+          "minLength": 1,
+          "title": "Text",
+          "type": "string"
+        },
+        "input_mode": {
+          "$ref": "#/$defs/InputMode",
+          "default": "text"
+        },
+        "presented_clue_ids": {
+          "items": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z0-9][a-z0-9_\\-]*$",
+            "type": "string"
+          },
+          "title": "Presented Clue Ids",
+          "type": "array"
+        },
+        "cited_statement_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Cited Statement Ids",
+          "type": "array"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "title": "PlayerAction",
+      "type": "object"
+    },
+    "StateDelta": {
+      "additionalProperties": false,
+      "description": "A change to an NPC's emotional state. Applied with clamping to [0, 1].",
+      "properties": {
+        "trust": {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": -1.0,
+          "title": "Trust",
+          "type": "number"
+        },
+        "fear": {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": -1.0,
+          "title": "Fear",
+          "type": "number"
+        },
+        "suspicion": {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": -1.0,
+          "title": "Suspicion",
+          "type": "number"
+        }
+      },
+      "title": "StateDelta",
+      "type": "object"
+    },
+    "Tactic": {
+      "enum": [
+        "empathy",
+        "pressure",
+        "accusation",
+        "evidence",
+        "bluff",
+        "flattery",
+        "threat",
+        "contradiction"
+      ],
+      "title": "Tactic",
+      "type": "string"
+    },
+    "TacticClassification": {
+      "additionalProperties": false,
+      "properties": {
+        "tactic": {
+          "$ref": "#/$defs/Tactic"
+        },
+        "confidence": {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Confidence",
+          "type": "number"
+        }
+      },
+      "required": [
+        "tactic",
+        "confidence"
+      ],
+      "title": "TacticClassification",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "A fully resolved exchange, persisted for replay, analytics and RL training data.",
+  "properties": {
+    "id": {
+      "title": "Id",
+      "type": "string"
+    },
+    "case_id": {
+      "maxLength": 64,
+      "minLength": 1,
+      "pattern": "^[a-z0-9][a-z0-9_\\-]*$",
+      "title": "Case Id",
+      "type": "string"
+    },
+    "character_id": {
+      "maxLength": 64,
+      "minLength": 1,
+      "pattern": "^[a-z0-9][a-z0-9_\\-]*$",
+      "title": "Character Id",
+      "type": "string"
+    },
+    "turn_index": {
+      "minimum": 0,
+      "title": "Turn Index",
+      "type": "integer"
+    },
+    "player": {
+      "$ref": "#/$defs/PlayerAction"
+    },
+    "tactics": {
+      "items": {
+        "$ref": "#/$defs/TacticClassification"
+      },
+      "title": "Tactics",
+      "type": "array"
+    },
+    "bluff_detected": {
+      "default": false,
+      "title": "Bluff Detected",
+      "type": "boolean"
+    },
+    "delta": {
+      "$ref": "#/$defs/StateDelta"
+    },
+    "npc_reply": {
+      "title": "Npc Reply",
+      "type": "string"
+    },
+    "npc_emotion": {
+      "$ref": "#/$defs/Emotion",
+      "default": "neutral"
+    },
+    "revealed_item_ids": {
+      "items": {
+        "maxLength": 64,
+        "minLength": 1,
+        "pattern": "^[a-z0-9][a-z0-9_\\-]*$",
+        "type": "string"
+      },
+      "title": "Revealed Item Ids",
+      "type": "array"
+    },
+    "lied_about_item_ids": {
+      "items": {
+        "maxLength": 64,
+        "minLength": 1,
+        "pattern": "^[a-z0-9][a-z0-9_\\-]*$",
+        "type": "string"
+      },
+      "title": "Lied About Item Ids",
+      "type": "array"
+    },
+    "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "case_id",
+    "character_id",
+    "turn_index",
+    "player",
+    "npc_reply"
+  ],
+  "title": "InterrogationTurn",
+  "type": "object"
+}

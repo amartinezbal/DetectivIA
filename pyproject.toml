@@ -1,0 +1,37 @@
+# uv workspace root. Python members: packages/core (shared models + LLM layer),
+# backend (API), workers (background jobs), training (RL / fine-tuning).
+[tool.uv.workspace]
+members = ["packages/core", "backend", "workers", "training"]
+
+[tool.uv.sources]
+detectivia-core = { workspace = true }
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "pytest-asyncio>=0.24",
+    "ruff>=0.8",
+    "mypy>=1.13",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
+# Line length is enforced by `ruff format`; long prompt strings are left intact.
+ignore = ["E501"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["detectivia_core", "detectivia_backend", "detectivia_workers", "detectivia_training"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["packages/core/tests", "backend/tests"]
+
+[tool.mypy]
+python_version = "3.11"
+plugins = ["pydantic.mypy"]
+strict = true

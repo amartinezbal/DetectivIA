@@ -1,0 +1,494 @@
+{
+  "schema_version": "1.0",
+  "id": "ashcombe_manor",
+  "title": "The Torn Letter at Ashcombe Manor",
+  "synopsis": "Lord Edmund Ashcombe was found dead in his study shortly after eleven on a stormy November night. The local constable suspects poison. Four people were in the house. Find out who killed him, and prove it.",
+  "difficulty": 2,
+  "setting": {
+    "place": "Ashcombe Manor, Devon",
+    "era": "1920s England",
+    "description": "A damp country house cut off by a storm. Gas lamps, servants' bells and old money running out.",
+    "locations": ["study", "drawing_room", "conservatory", "hall", "gatehouse", "kitchen"]
+  },
+  "victim": {
+    "name": "Lord Edmund Ashcombe",
+    "age": 61,
+    "occupation": "Landowner and trustee of the Ashcombe family trust",
+    "description": "Proud, meticulous with money, recently suspicious of everyone around him.",
+    "cause_of_death": "Arsenic poisoning, administered in his evening brandy",
+    "found_at": "study",
+    "found_time": "1926-11-13T23:15:00"
+  },
+  "truth": {
+    "killer_id": "dr_hale",
+    "accomplice_ids": [],
+    "motive": "Edmund discovered that Dr. Hale had been embezzling from the family trust he helped manage, and was about to report him to the police.",
+    "means": "Arsenic taken from Hale's own medical bag, dissolved in the brandy decanter.",
+    "opportunity": "Hale carried the brandy tray into the study at 22:30, alone with Edmund, and did not leave the estate until 23:40.",
+    "summary": "At 21:45 Edmund confronted Hale in the study with evidence of the embezzlement and said he had written to his solicitor. Hale apologised, offered to fetch brandy to calm things down, and poisoned the decanter. While Edmund drank, Hale took the letter from the desk and threw it into the fire, but it only half burned. He hid the empty vial in a conservatory planter and stayed in the guest wing until the body was found, then left at 23:40 claiming he had gone home at ten."
+  },
+  "timeline": [
+    {
+      "id": "dinner",
+      "time": "1926-11-13T19:30:00",
+      "location": "drawing_room",
+      "description": "Dinner with the whole household. Edmund is short-tempered and drinks little.",
+      "participant_ids": ["lady_margaret", "dr_hale", "thomas", "rosa"],
+      "involves_victim": true,
+      "witness_ids": [],
+      "is_public_knowledge": true
+    },
+    {
+      "id": "margaret_argument",
+      "time": "1926-11-13T21:00:00",
+      "location": "drawing_room",
+      "description": "Margaret tells Edmund she wants a separation. They argue loudly.",
+      "participant_ids": ["lady_margaret"],
+      "involves_victim": true,
+      "witness_ids": ["rosa"],
+      "is_public_knowledge": false
+    },
+    {
+      "id": "hale_argument",
+      "time": "1926-11-13T21:45:00",
+      "location": "study",
+      "description": "Edmund confronts Hale about missing trust money and mentions a letter to his solicitor.",
+      "participant_ids": ["dr_hale"],
+      "involves_victim": true,
+      "witness_ids": ["rosa"],
+      "is_public_knowledge": false
+    },
+    {
+      "id": "thomas_leaves",
+      "time": "1926-11-13T22:00:00",
+      "location": "hall",
+      "description": "Thomas slips out to the village pub to meet his bookmaker.",
+      "participant_ids": ["thomas"],
+      "involves_victim": false,
+      "witness_ids": [],
+      "is_public_knowledge": false
+    },
+    {
+      "id": "brandy_served",
+      "time": "1926-11-13T22:30:00",
+      "location": "study",
+      "description": "Hale carries the brandy tray into the study and pours Edmund a glass.",
+      "participant_ids": ["dr_hale"],
+      "involves_victim": true,
+      "witness_ids": ["rosa"],
+      "is_public_knowledge": false
+    },
+    {
+      "id": "body_found",
+      "time": "1926-11-13T23:15:00",
+      "location": "study",
+      "description": "Rosa finds Edmund slumped over his desk and raises the alarm.",
+      "participant_ids": ["rosa", "lady_margaret", "dr_hale"],
+      "involves_victim": true,
+      "witness_ids": [],
+      "is_public_knowledge": true
+    },
+    {
+      "id": "hale_departs",
+      "time": "1926-11-13T23:40:00",
+      "location": "gatehouse",
+      "description": "Hale's motor car passes the gatehouse, logged by the gatekeeper.",
+      "participant_ids": ["dr_hale"],
+      "involves_victim": false,
+      "witness_ids": [],
+      "is_public_knowledge": false
+    }
+  ],
+  "clues": [
+    {
+      "id": "torn_letter",
+      "name": "Half-burnt letter",
+      "description": "A scorched letter in Edmund's hand to his solicitor: '...Hale has been drawing on the trust for two years. I shall go to the police on Monday...'",
+      "kind": "documentary",
+      "location": "study",
+      "implicates": ["dr_hale"],
+      "exonerates": [],
+      "establishes": ["motive"],
+      "related_event_ids": ["hale_argument"],
+      "is_critical": true
+    },
+    {
+      "id": "arsenic_vial",
+      "name": "Empty arsenic vial",
+      "description": "A small brown vial with a dispensary label from Hale's practice, hidden in a fern planter.",
+      "kind": "forensic",
+      "location": "conservatory",
+      "implicates": ["dr_hale"],
+      "exonerates": [],
+      "establishes": ["means"],
+      "related_event_ids": ["brandy_served"],
+      "is_critical": true
+    },
+    {
+      "id": "gate_log",
+      "name": "Gatekeeper's log",
+      "description": "The gate log records Dr. Hale's car leaving at 23:40, not at ten as he claims.",
+      "kind": "documentary",
+      "location": "gatehouse",
+      "implicates": ["dr_hale"],
+      "exonerates": [],
+      "establishes": ["opportunity", "alibi_break"],
+      "related_event_ids": ["hale_departs"],
+      "is_critical": true
+    },
+    {
+      "id": "overheard_argument",
+      "name": "Rosa's account of the study argument",
+      "description": "Rosa heard Edmund shout at Hale about 'the trust money' and 'my solicitor' at a quarter to ten.",
+      "kind": "testimonial",
+      "location": null,
+      "implicates": ["dr_hale"],
+      "exonerates": [],
+      "establishes": ["motive"],
+      "related_event_ids": ["hale_argument"],
+      "is_critical": false
+    },
+    {
+      "id": "brandy_witness",
+      "name": "Rosa saw the brandy served",
+      "description": "Rosa saw Dr. Hale carry the brandy tray into the study at half past ten.",
+      "kind": "testimonial",
+      "location": null,
+      "implicates": ["dr_hale"],
+      "exonerates": [],
+      "establishes": ["opportunity"],
+      "related_event_ids": ["brandy_served"],
+      "is_critical": false
+    },
+    {
+      "id": "hale_confession",
+      "name": "Hale's confession",
+      "description": "Hale admits to poisoning the brandy.",
+      "kind": "testimonial",
+      "location": null,
+      "implicates": ["dr_hale"],
+      "exonerates": [],
+      "establishes": ["identity", "motive", "means", "opportunity"],
+      "related_event_ids": ["brandy_served"],
+      "is_critical": false
+    },
+    {
+      "id": "new_will",
+      "name": "Draft of a new will",
+      "description": "A draft will on the desk leaving the estate to Thomas.",
+      "kind": "documentary",
+      "location": "study",
+      "implicates": ["thomas"],
+      "exonerates": [],
+      "establishes": ["motive"],
+      "related_event_ids": [],
+      "is_critical": false
+    },
+    {
+      "id": "pub_receipt",
+      "name": "Pub receipt",
+      "description": "A receipt from The Drowned Man, timed 22:25 and 23:50, found in Thomas's coat.",
+      "kind": "documentary",
+      "location": "hall",
+      "implicates": [],
+      "exonerates": ["thomas"],
+      "establishes": [],
+      "related_event_ids": ["thomas_leaves"],
+      "is_critical": false
+    }
+  ],
+  "red_herrings": [
+    {
+      "id": "heir_with_debts",
+      "description": "Thomas inherits under the new will and owes money to a bookmaker.",
+      "implicates": ["thomas"],
+      "misleading_clue_ids": ["new_will"],
+      "debunked_by": ["pub_receipt"],
+      "explanation": "Thomas was at the village pub from 22:25 until closing, settling his debts."
+    }
+  ],
+  "characters": [
+    {
+      "id": "lady_margaret",
+      "name": "Lady Margaret Ashcombe",
+      "age": 54,
+      "occupation": null,
+      "role": "suspect",
+      "relationship_to_victim": "Wife",
+      "public_description": "Composed and cold, she has not cried once since the body was found.",
+      "personality": {
+        "summary": "A proud woman trapped in a loveless marriage. She values dignity above truth and resents being questioned by anyone she considers beneath her.",
+        "traits": ["proud", "controlled", "sharp-tongued"],
+        "speech_style": "Formal, clipped upper-class English; answers questions with questions.",
+        "openness": 0.4,
+        "conscientiousness": 0.8,
+        "extraversion": 0.3,
+        "agreeableness": 0.3,
+        "neuroticism": 0.4,
+        "baseline_trust": 0.2,
+        "baseline_fear": 0.1,
+        "baseline_suspicion": 0.4,
+        "tactic_susceptibility": {"flattery": 1.6, "threat": 0.4, "empathy": 0.7}
+      },
+      "alibi": {
+        "claimed": "In my bedroom reading from half past nine until Rosa screamed.",
+        "is_truthful": true,
+        "actual": null,
+        "corroborated_by": []
+      },
+      "knowledge": [
+        {
+          "id": "hale_manages_trust",
+          "content": "Dr. Hale has helped Edmund manage the family trust for years.",
+          "topics": ["trust", "money", "hale", "finances"],
+          "disclosure": "volunteered",
+          "reveal_condition": {"type": "always"},
+          "clue_id": null
+        }
+      ],
+      "secrets": [
+        {
+          "id": "wanted_separation",
+          "content": "I told Edmund at nine that I wanted a separation. We argued.",
+          "topics": ["marriage", "argument", "evening"],
+          "disclosure": "secret",
+          "reveal_condition": {
+            "type": "any_of",
+            "conditions": [
+              {"type": "threshold", "metric": "trust", "op": "gte", "value": 0.5},
+              {"type": "tactic_used", "tactic": "flattery", "min_count": 2}
+            ]
+          },
+          "clue_id": null,
+          "why_hidden": "Social shame, and it gives her an obvious motive.",
+          "cover_story": "Edmund and I had a perfectly ordinary evening.",
+          "red_herring_id": null
+        }
+      ],
+      "voice": {"voice_id": "placeholder-margaret", "provider": null, "language": "en", "speaking_rate": 0.95, "style_notes": "Cold, measured, aristocratic."},
+      "portrait": {"default": "/portraits/lady_margaret/neutral.png", "expressions": {}, "alt_text": "A grey-haired woman in a black silk dress."}
+    },
+    {
+      "id": "dr_hale",
+      "name": "Dr. Julian Hale",
+      "age": 48,
+      "occupation": "Family physician",
+      "role": "suspect",
+      "relationship_to_victim": "Family doctor and co-manager of the family trust; old friend",
+      "public_description": "Warm, helpful and eager to assist the investigation.",
+      "personality": {
+        "summary": "Charming and reasonable on the surface, calculating underneath. He over-explains when nervous and tries to steer the detective toward Thomas.",
+        "traits": ["charming", "calculating", "helpful"],
+        "speech_style": "Friendly professional tone, medical vocabulary, long explanations when cornered.",
+        "openness": 0.6,
+        "conscientiousness": 0.6,
+        "extraversion": 0.7,
+        "agreeableness": 0.6,
+        "neuroticism": 0.6,
+        "baseline_trust": 0.5,
+        "baseline_fear": 0.3,
+        "baseline_suspicion": 0.3,
+        "tactic_susceptibility": {"evidence": 1.5, "contradiction": 1.4, "empathy": 0.5, "bluff": 0.6}
+      },
+      "alibi": {
+        "claimed": "I left the manor at ten o'clock and drove home.",
+        "is_truthful": false,
+        "actual": "He stayed in the guest wing until after the body was found and left at 23:40.",
+        "corroborated_by": []
+      },
+      "knowledge": [
+        {
+          "id": "thomas_debts",
+          "content": "Thomas owes a great deal of money to a bookmaker in the village.",
+          "topics": ["thomas", "debts", "money", "gambling"],
+          "disclosure": "volunteered",
+          "reveal_condition": {"type": "always"},
+          "clue_id": null
+        }
+      ],
+      "secrets": [
+        {
+          "id": "embezzlement",
+          "content": "I took money from the trust to cover my own debts, and Edmund found out.",
+          "topics": ["trust", "money", "letter", "solicitor"],
+          "disclosure": "secret",
+          "reveal_condition": {
+            "type": "all_of",
+            "conditions": [
+              {"type": "evidence_presented", "clue_id": "torn_letter"},
+              {"type": "threshold", "metric": "fear", "op": "gte", "value": 0.6}
+            ]
+          },
+          "clue_id": null,
+          "why_hidden": "It is the motive for the murder.",
+          "cover_story": "The trust accounts are in perfect order. Edmund trusted me completely.",
+          "red_herring_id": null
+        },
+        {
+          "id": "confession",
+          "content": "I put arsenic in the brandy. I couldn't let him go to the police.",
+          "topics": ["brandy", "poison", "arsenic", "murder"],
+          "disclosure": "secret",
+          "reveal_condition": {
+            "type": "all_of",
+            "conditions": [
+              {"type": "knowledge_revealed", "knowledge_id": "embezzlement"},
+              {"type": "evidence_presented", "clue_id": "arsenic_vial"},
+              {"type": "evidence_presented", "clue_id": "gate_log"},
+              {"type": "threshold", "metric": "fear", "op": "gte", "value": 0.8}
+            ]
+          },
+          "clue_id": "hale_confession",
+          "why_hidden": "He would hang.",
+          "cover_story": "I was home by half past ten. I never touched the brandy.",
+          "red_herring_id": null
+        }
+      ],
+      "voice": {"voice_id": "placeholder-hale", "provider": null, "language": "en", "speaking_rate": 1.05, "style_notes": "Warm baritone that tightens under pressure."},
+      "portrait": {"default": "/portraits/dr_hale/neutral.png", "expressions": {}, "alt_text": "A neat man with spectacles and a medical bag."}
+    },
+    {
+      "id": "thomas",
+      "name": "Thomas Ashcombe",
+      "age": 27,
+      "occupation": "Unemployed nephew",
+      "role": "suspect",
+      "relationship_to_victim": "Nephew and heir",
+      "public_description": "Restless, hungover and visibly worried about money.",
+      "personality": {
+        "summary": "Impulsive and defensive, but not cruel. Lies badly and gives up quickly when shown he's been caught.",
+        "traits": ["impulsive", "defensive", "insecure"],
+        "speech_style": "Fast, informal, slangy 1920s youth; gets loud when accused.",
+        "openness": 0.6,
+        "conscientiousness": 0.2,
+        "extraversion": 0.7,
+        "agreeableness": 0.5,
+        "neuroticism": 0.8,
+        "baseline_trust": 0.3,
+        "baseline_fear": 0.4,
+        "baseline_suspicion": 0.3,
+        "tactic_susceptibility": {"threat": 1.5, "accusation": 1.3, "empathy": 1.2}
+      },
+      "alibi": {
+        "claimed": "I went to bed early with a headache.",
+        "is_truthful": false,
+        "actual": "He was at The Drowned Man pub from 22:25 until 23:50.",
+        "corroborated_by": []
+      },
+      "knowledge": [],
+      "secrets": [
+        {
+          "id": "was_at_pub",
+          "content": "I sneaked out to the pub to pay off my bookmaker. I wasn't even in the house.",
+          "topics": ["alibi", "evening", "pub", "debts"],
+          "disclosure": "secret",
+          "reveal_condition": {
+            "type": "any_of",
+            "conditions": [
+              {"type": "evidence_presented", "clue_id": "pub_receipt"},
+              {"type": "threshold", "metric": "trust", "op": "gte", "value": 0.65}
+            ]
+          },
+          "clue_id": null,
+          "why_hidden": "His uncle had forbidden gambling and he feared being cut from the will.",
+          "cover_story": "I was in bed with a headache all evening.",
+          "red_herring_id": "heir_with_debts"
+        }
+      ],
+      "voice": {"voice_id": "placeholder-thomas", "provider": null, "language": "en", "speaking_rate": 1.15, "style_notes": "Young, nervous, quick."},
+      "portrait": {"default": "/portraits/thomas/neutral.png", "expressions": {}, "alt_text": "A young man with tousled hair and a loosened tie."}
+    },
+    {
+      "id": "rosa",
+      "name": "Rosa Vidal",
+      "age": 23,
+      "occupation": "Housemaid",
+      "role": "witness",
+      "relationship_to_victim": "Employee",
+      "public_description": "A young maid who found the body. She is pale and keeps glancing at the door.",
+      "personality": {
+        "summary": "Kind and observant but frightened of losing her position. Opens up to people who treat her as a person rather than a servant.",
+        "traits": ["observant", "timid", "loyal"],
+        "speech_style": "Polite, hesitant, Spanish-born; occasionally slips into Spanish when upset.",
+        "openness": 0.5,
+        "conscientiousness": 0.8,
+        "extraversion": 0.2,
+        "agreeableness": 0.8,
+        "neuroticism": 0.7,
+        "baseline_trust": 0.3,
+        "baseline_fear": 0.5,
+        "baseline_suspicion": 0.2,
+        "tactic_susceptibility": {"empathy": 1.6, "threat": 0.3, "pressure": 0.5}
+      },
+      "alibi": {
+        "claimed": "I was in the kitchen and serving until I took up the late tray and found him.",
+        "is_truthful": true,
+        "actual": null,
+        "corroborated_by": []
+      },
+      "knowledge": [
+        {
+          "id": "found_body",
+          "content": "I found his lordship at a quarter past eleven, slumped over the desk, with the brandy glass beside him.",
+          "topics": ["body", "study", "brandy", "discovery"],
+          "disclosure": "volunteered",
+          "reveal_condition": {"type": "always"},
+          "clue_id": null
+        },
+        {
+          "id": "heard_study_argument",
+          "content": "At a quarter to ten I heard his lordship shouting at Dr. Hale about 'the trust money' and 'my solicitor'.",
+          "topics": ["argument", "hale", "study", "money", "letter"],
+          "disclosure": "guarded",
+          "reveal_condition": {
+            "type": "any_of",
+            "conditions": [
+              {"type": "threshold", "metric": "trust", "op": "gt", "value": 0.6},
+              {"type": "evidence_presented", "clue_id": "torn_letter"}
+            ]
+          },
+          "clue_id": "overheard_argument"
+        },
+        {
+          "id": "saw_brandy_served",
+          "content": "At half past ten I saw Dr. Hale carry the brandy tray into the study himself. That is my job; he never does that.",
+          "topics": ["brandy", "hale", "tray", "study"],
+          "disclosure": "guarded",
+          "reveal_condition": {
+            "type": "all_of",
+            "conditions": [
+              {"type": "knowledge_revealed", "knowledge_id": "heard_study_argument"},
+              {
+                "type": "any_of",
+                "conditions": [
+                  {"type": "threshold", "metric": "trust", "op": "gte", "value": 0.7},
+                  {"type": "tactic_used", "tactic": "empathy", "min_count": 3}
+                ]
+              }
+            ]
+          },
+          "clue_id": "brandy_witness"
+        }
+      ],
+      "secrets": [
+        {
+          "id": "heard_margaret_argument",
+          "content": "Her ladyship asked for a separation at nine o'clock. They were shouting.",
+          "topics": ["margaret", "argument", "marriage"],
+          "disclosure": "secret",
+          "reveal_condition": {"type": "threshold", "metric": "trust", "op": "gte", "value": 0.5},
+          "clue_id": null,
+          "why_hidden": "Loyalty to her ladyship and fear of dismissal.",
+          "cover_story": "I didn't hear anything, señor. I was busy in the kitchen.",
+          "red_herring_id": null
+        }
+      ],
+      "voice": {"voice_id": "placeholder-rosa", "provider": null, "language": "en", "speaking_rate": 0.9, "style_notes": "Soft, hesitant, light Spanish accent."},
+      "portrait": {"default": "/portraits/rosa/neutral.png", "expressions": {}, "alt_text": "A young maid in a white apron."}
+    }
+  ],
+  "solution": {
+    "required_clue_ids": ["torn_letter", "arsenic_vial", "gate_log"],
+    "must_establish": ["motive", "means", "opportunity"]
+  }
+}

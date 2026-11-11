@@ -1,0 +1,106 @@
+{
+  "$defs": {
+    "PatchSource": {
+      "enum": [
+        "rl_policy",
+        "difficulty",
+        "designer"
+      ],
+      "title": "PatchSource",
+      "type": "string"
+    },
+    "Tactic": {
+      "enum": [
+        "empathy",
+        "pressure",
+        "accusation",
+        "evidence",
+        "bluff",
+        "flattery",
+        "threat",
+        "contradiction"
+      ],
+      "title": "Tactic",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "An adjustment to how an NPC resists the player, layered on top of its personality.\n\nPatches are how difficulty rises between levels: if a player wins every case with\nflattery, the RL policy can emit a patch that makes NPCs resistant to flattery.",
+  "properties": {
+    "id": {
+      "title": "Id",
+      "type": "string"
+    },
+    "description": {
+      "title": "Description",
+      "type": "string"
+    },
+    "source": {
+      "$ref": "#/$defs/PatchSource"
+    },
+    "level": {
+      "description": "Game level at which the patch was applied.",
+      "minimum": 0,
+      "title": "Level",
+      "type": "integer"
+    },
+    "tactic_resistance": {
+      "additionalProperties": {
+        "maximum": 3.0,
+        "minimum": 0.0,
+        "type": "number"
+      },
+      "propertyNames": {
+        "$ref": "#/$defs/Tactic"
+      },
+      "title": "Tactic Resistance",
+      "type": "object"
+    },
+    "threshold_shift": {
+      "default": 0.0,
+      "maximum": 0.5,
+      "minimum": -0.5,
+      "title": "Threshold Shift",
+      "type": "number"
+    },
+    "bluff_detection": {
+      "anyOf": [
+        {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Bluff Detection"
+    },
+    "prompt_directive": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Prompt Directive"
+    },
+    "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "description",
+    "source",
+    "level"
+  ],
+  "title": "StrategyPatch",
+  "type": "object"
+}

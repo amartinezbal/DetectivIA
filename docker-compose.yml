@@ -1,0 +1,100 @@
+# Local stack.  `docker compose up --build`
+# With a self-hosted model on a GPU:  `docker compose --profile gpu up --build`
+# and set DETECTIVIA_LLM_PROFILES / DETECTIVIA_LLM__* to use provider "vllm" (see .env.example).
+
+x-python-service: &python-service
+  env_file: .env
+  environment:
+    DETECTIVIA_REDIS_URL: redis://redis:6379/0
+    DETECTIVIA_DATABASE_URL: postgresql://detectivia:detectivia@postgres:5432/detectivia
+    DETECTIVIA_CASES_DIR: /app/data/cases
+  volumes:
+    - ./data:/app/data
+  extra_hosts:
+    # Reach the host's Ollama (GPU) from containers; see .env.example.
+    - "host.docker.internal:host-gateway"
+  depends_on:
+    redis:
+      condition: service_healthy
+    postgres:
+      condition: service_healthy
+
+services:
+  backend:
+    <<: *python-service
+    build:
+      context: .
+      dockerfile: infra/docker/python.Dockerfile
+      args:
+        PACKAGE: detectivia-backend
+    command: uvicorn detectivia_backend.main:app --host 0.0.0.0 --port 8000
+    ports:
+      - "8000:8000"
+
+  worker:
+    <<: *python-service
+    build:
+      context: .
+      dockerfile: infra/docker/python.Dockerfile
+      args:
+        PACKAGE: detectivia-workers
+    command: arq detectivia_workers.main.WorkerSettings
+
+  frontend:
+    build:
+      context: .
+      dockerfile: infra/docker/frontend.Dockerfile
+    environment:
+      VITE_BACKEND_URL: http://backend:8000
+    ports:
+      - "5173:5173"
+    depends_on:
+      - backend
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: detectivia
+      POSTGRES_PASSWORD: detectivia
+      POSTGRES_DB: detectivia
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U detectivia"]
+      interval: 5s
+      retries: 10
+
+  # Self-hosted OpenAI-compatible model server. Point a profile at it with
+  # provider "vllm" and base_url http://vllm:8000/v1.
+  vllm:
+    profiles: ["gpu"]
+    image: vllm/vllm-openai:${VLLM_IMAGE_TAG:-v0.10.1}
+    command: >
+      --model ${VLLM_MODEL:-Qwen/Qwen2.5-7B-Instruct}
+      --served-model-name ${VLLM_SERVED_NAME:-detectivia-npc}
+      --max-model-len ${VLLM_MAX_MODEL_LEN:-8192}
+    environment:
+      HF_TOKEN: ${HF_TOKEN:-}
+    volumes:
+      - hf-cache:/root/.cache/huggingface
+    ports:
+      - "8001:8000"
+    ipc: host
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+volumes:
+  postgres-data:
+  hf-cache:

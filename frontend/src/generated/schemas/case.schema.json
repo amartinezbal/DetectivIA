@@ -1,0 +1,1446 @@
+{
+  "$defs": {
+    "Alibi": {
+      "additionalProperties": false,
+      "properties": {
+        "claimed": {
+          "description": "What the character says they were doing.",
+          "title": "Claimed",
+          "type": "string"
+        },
+        "is_truthful": {
+          "title": "Is Truthful",
+          "type": "boolean"
+        },
+        "actual": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What really happened, if different.",
+          "title": "Actual"
+        },
+        "corroborated_by": {
+          "items": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z0-9][a-z0-9_\\-]*$",
+            "type": "string"
+          },
+          "title": "Corroborated By",
+          "type": "array"
+        }
+      },
+      "required": [
+        "claimed",
+        "is_truthful"
+      ],
+      "title": "Alibi",
+      "type": "object"
+    },
+    "AllOfCondition": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "all_of",
+          "default": "all_of",
+          "title": "Type",
+          "type": "string"
+        },
+        "conditions": {
+          "items": {
+            "discriminator": {
+              "mapping": {
+                "all_of": "#/$defs/AllOfCondition",
+                "always": "#/$defs/AlwaysCondition",
+                "any_of": "#/$defs/AnyOfCondition",
+                "evidence_presented": "#/$defs/EvidencePresentedCondition",
+                "knowledge_revealed": "#/$defs/KnowledgeRevealedCondition",
+                "never": "#/$defs/NeverCondition",
+                "not": "#/$defs/NotCondition",
+                "tactic_used": "#/$defs/TacticUsedCondition",
+                "threshold": "#/$defs/ThresholdCondition"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/ThresholdCondition"
+              },
+              {
+                "$ref": "#/$defs/EvidencePresentedCondition"
+              },
+              {
+                "$ref": "#/$defs/TacticUsedCondition"
+              },
+              {
+                "$ref": "#/$defs/KnowledgeRevealedCondition"
+              },
+              {
+                "$ref": "#/$defs/AlwaysCondition"
+              },
+              {
+                "$ref": "#/$defs/NeverCondition"
+              },
+              {
+                "$ref": "#/$defs/AllOfCondition"
+              },
+              {
+                "$ref": "#/$defs/AnyOfCondition"
+              },
+              {
+                "$ref": "#/$defs/NotCondition"
+              }
+            ]
+          },
+          "minItems": 1,
+          "title": "Conditions",
+          "type": "array"
+        }
+      },
+      "required": [
+        "conditions"
+      ],
+      "title": "AllOfCondition",
+      "type": "object"
+    },
+    "AlwaysCondition": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "always",
+          "default": "always",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "title": "AlwaysCondition",
+      "type": "object"
+    },
+    "AnyOfCondition": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "any_of",
+          "default": "any_of",
+          "title": "Type",
+          "type": "string"
+        },
+        "conditions": {
+          "items": {
+            "discriminator": {
+              "mapping": {
+                "all_of": "#/$defs/AllOfCondition",
+                "always": "#/$defs/AlwaysCondition",
+                "any_of": "#/$defs/AnyOfCondition",
+                "evidence_presented": "#/$defs/EvidencePresentedCondition",
+                "knowledge_revealed": "#/$defs/KnowledgeRevealedCondition",
+                "never": "#/$defs/NeverCondition",
+                "not": "#/$defs/NotCondition",
+                "tactic_used": "#/$defs/TacticUsedCondition",
+                "threshold": "#/$defs/ThresholdCondition"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/ThresholdCondition"
+              },
+              {
+                "$ref": "#/$defs/EvidencePresentedCondition"
+              },
+              {
+                "$ref": "#/$defs/TacticUsedCondition"
+              },
+              {
+                "$ref": "#/$defs/KnowledgeRevealedCondition"
+              },
+              {
+                "$ref": "#/$defs/AlwaysCondition"
+              },
+              {
+                "$ref": "#/$defs/NeverCondition"
+              },
+              {
+                "$ref": "#/$defs/AllOfCondition"
+              },
+              {
+                "$ref": "#/$defs/AnyOfCondition"
+              },
+              {
+                "$ref": "#/$defs/NotCondition"
+              }
+            ]
+          },
+          "minItems": 1,
+          "title": "Conditions",
+          "type": "array"
+        }
+      },
+      "required": [
+        "conditions"
+      ],
+      "title": "AnyOfCondition",
+      "type": "object"
+    },
+    "Character": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-z0-9][a-z0-9_\\-]*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "age": {
+          "anyOf": [
+            {
+              "maximum": 130,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Age"
+        },
+        "occupation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Occupation"
+        },
+        "role": {
+          "$ref": "#/$defs/CharacterRole",
+          "default": "suspect"
+        },
+        "relationship_to_victim": {
+          "title": "Relationship To Victim",
+          "type": "string"
+        },
+        "public_description": {
+          "description": "What the player sees before talking to them.",
+          "title": "Public Description",
+          "type": "string"
+        },
+        "personality": {
+          "$ref": "#/$defs/Personality"
+        },
+        "alibi": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Alibi"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "knowledge": {
+          "items": {
+            "$ref": "#/$defs/KnowledgeItem"
+          },
+          "title": "Knowledge",
+          "type": "array"
+        },
+        "secrets": {
+          "items": {
+            "$ref": "#/$defs/Secret"
+          },
+          "title": "Secrets",
+          "type": "array"
+        },
+        "voice": {
+          "$ref": "#/$defs/VoiceProfile"
+        },
+        "portrait": {
+          "$ref": "#/$defs/Portrait"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "relationship_to_victim",
+        "public_description",
+        "personality",
+        "voice",
+        "portrait"
+      ],
+      "title": "Character",
+      "type": "object"
+    },
+    "CharacterRole": {
+      "enum": [
+        "suspect",
+        "witness",
+        "bystander"
+      ],
+      "title": "CharacterRole",
+      "type": "string"
+    },
+    "Clue": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-z0-9][a-z0-9_\\-]*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/ClueKind"
+        },
+        "location": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Location"
+        },
+        "implicates": {
+          "items": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z0-9][a-z0-9_\\-]*$",
+            "type": "string"
+          },
+          "title": "Implicates",
+          "type": "array"
+        },
+        "exonerates": {
+          "items": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z0-9][a-z0-9_\\-]*$",
+            "type": "string"
+          },
+          "title": "Exonerates",
+          "type": "array"
+        },
+        "establishes": {
+          "items": {
+            "$ref": "#/$defs/TruthAspect"
+          },
+          "title": "Establishes",
+          "type": "array"
+        },
+        "related_event_ids": {
+          "items": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z0-9][a-z0-9_\\-]*$",
+            "type": "string"
+          },
+          "title": "Related Event Ids",
+          "type": "array"
+        },
+        "is_critical": {
+          "default": false,
+          "title": "Is Critical",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "description",
+        "kind"
+      ],
+      "title": "Clue",
+      "type": "object"
+    },
+    "ClueKind": {
+      "enum": [
+        "physical",
+        "documentary",
+        "forensic",
+        "testimonial",
+        "digital"
+      ],
+      "title": "ClueKind",
+      "type": "string"
+    },
+    "Comparator": {
+      "enum": [
+        "gt",
+        "gte",
+        "lt",
+        "lte"
+      ],
+      "title": "Comparator",
+      "type": "string"
+    },
+    "Disclosure": {
+      "enum": [
+        "volunteered",
+        "guarded",
+        "secret"
+      ],
+      "title": "Disclosure",
+      "type": "string"
+    },
+    "Emotion": {
+      "description": "Displayed emotional state; drives portrait expression and TTS style.",
+      "enum": [
+        "neutral",
+        "calm",
+        "nervous",
+        "defensive",
+        "angry",
+        "afraid",
+        "sad",
+        "relieved",
+        "smug"
+      ],
+      "title": "Emotion",
+      "type": "string"
+    },
+    "EvidencePresentedCondition": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "evidence_presented",
+          "default": "evidence_presented",
+          "title": "Type",
+          "type": "string"
+        },
+        "clue_id": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-z0-9][a-z0-9_\\-]*$",
+          "title": "Clue Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "clue_id"
+      ],
+      "title": "EvidencePresentedCondition",
+      "type": "object"
+    },
+    "KnowledgeItem": {
+      "additionalProperties": false,
+      "description": "Something the character knows, and when they'll say it.",
+      "properties": {
+        "id": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-z0-9][a-z0-9_\\-]*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "content": {
+          "description": "The truth, from the character's point of view.",
+          "title": "Content",
+          "type": "string"
+        },
+        "topics": {
+          "description": "Keywords that make this item relevant to a question.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Topics",
+          "type": "array"
+        },
+        "disclosure": {
+          "$ref": "#/$defs/Disclosure",
+          "default": "volunteered"
+        },
+        "reveal_condition": {
+          "discriminator": {
+            "mapping": {
+              "all_of": "#/$defs/AllOfCondition",
+              "always": "#/$defs/AlwaysCondition",
+              "any_of": "#/$defs/AnyOfCondition",
+              "evidence_presented": "#/$defs/EvidencePresentedCondition",
+              "knowledge_revealed": "#/$defs/KnowledgeRevealedCondition",
+              "never": "#/$defs/NeverCondition",
+              "not": "#/$defs/NotCondition",
+              "tactic_used": "#/$defs/TacticUsedCondition",
+              "threshold": "#/$defs/ThresholdCondition"
+            },
+            "propertyName": "type"
+          },
+          "oneOf": [
+            {
+              "$ref": "#/$defs/ThresholdCondition"
+            },
+            {
+              "$ref": "#/$defs/EvidencePresentedCondition"
+            },
+            {
+              "$ref": "#/$defs/TacticUsedCondition"
+            },
+            {
+              "$ref": "#/$defs/KnowledgeRevealedCondition"
+            },
+            {
+              "$ref": "#/$defs/AlwaysCondition"
+            },
+            {
+              "$ref": "#/$defs/NeverCondition"
+            },
+            {
+              "$ref": "#/$defs/AllOfCondition"
+            },
+            {
+              "$ref": "#/$defs/AnyOfCondition"
+            },
+            {
+              "$ref": "#/$defs/NotCondition"
+            }
+          ],
+          "title": "Reveal Condition"
+        },
+        "clue_id": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z0-9][a-z0-9_\\-]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Clue Id"
+        }
+      },
+      "required": [
+        "id",
+        "content"
+      ],
+      "title": "KnowledgeItem",
+      "type": "object"
+    },
+    "KnowledgeRevealedCondition": {
+      "additionalProperties": false,
+      "description": "Met once this same character has already revealed another of their items.",
+      "properties": {
+        "type": {
+          "const": "knowledge_revealed",
+          "default": "knowledge_revealed",
+          "title": "Type",
+          "type": "string"
+        },
+        "knowledge_id": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-z0-9][a-z0-9_\\-]*$",
+          "title": "Knowledge Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "knowledge_id"
+      ],
+      "title": "KnowledgeRevealedCondition",
+      "type": "object"
+    },
+    "Metric": {
+      "enum": [
+        "trust",
+        "fear",
+        "suspicion"
+      ],
+      "title": "Metric",
+      "type": "string"
+    },
+    "NeverCondition": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "never",
+          "default": "never",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "title": "NeverCondition",
+      "type": "object"
+    },
+    "NotCondition": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "not",
+          "default": "not",
+          "title": "Type",
+          "type": "string"
+        },
+        "condition": {
+          "discriminator": {
+            "mapping": {
+              "all_of": "#/$defs/AllOfCondition",
+              "always": "#/$defs/AlwaysCondition",
+              "any_of": "#/$defs/AnyOfCondition",
+              "evidence_presented": "#/$defs/EvidencePresentedCondition",
+              "knowledge_revealed": "#/$defs/KnowledgeRevealedCondition",
+              "never": "#/$defs/NeverCondition",
+              "not": "#/$defs/NotCondition",
+              "tactic_used": "#/$defs/TacticUsedCondition",
+              "threshold": "#/$defs/ThresholdCondition"
+            },
+            "propertyName": "type"
+          },
+          "oneOf": [
+            {
+              "$ref": "#/$defs/ThresholdCondition"
+            },
+            {
+              "$ref": "#/$defs/EvidencePresentedCondition"
+            },
+            {
+              "$ref": "#/$defs/TacticUsedCondition"
+            },
+            {
+              "$ref": "#/$defs/KnowledgeRevealedCondition"
+            },
+            {
+              "$ref": "#/$defs/AlwaysCondition"
+            },
+            {
+              "$ref": "#/$defs/NeverCondition"
+            },
+            {
+              "$ref": "#/$defs/AllOfCondition"
+            },
+            {
+              "$ref": "#/$defs/AnyOfCondition"
+            },
+            {
+              "$ref": "#/$defs/NotCondition"
+            }
+          ],
+          "title": "Condition"
+        }
+      },
+      "required": [
+        "condition"
+      ],
+      "title": "NotCondition",
+      "type": "object"
+    },
+    "Personality": {
+      "additionalProperties": false,
+      "properties": {
+        "summary": {
+          "description": "Two or three sentences the NPC prompt is built around.",
+          "title": "Summary",
+          "type": "string"
+        },
+        "traits": {
+          "description": "e.g. ['proud', 'evasive']",
+          "items": {
+            "type": "string"
+          },
+          "title": "Traits",
+          "type": "array"
+        },
+        "speech_style": {
+          "description": "How they talk: register, verbal tics, dialect.",
+          "title": "Speech Style",
+          "type": "string"
+        },
+        "openness": {
+          "default": 0.5,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Openness",
+          "type": "number"
+        },
+        "conscientiousness": {
+          "default": 0.5,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Conscientiousness",
+          "type": "number"
+        },
+        "extraversion": {
+          "default": 0.5,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Extraversion",
+          "type": "number"
+        },
+        "agreeableness": {
+          "default": 0.5,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Agreeableness",
+          "type": "number"
+        },
+        "neuroticism": {
+          "default": 0.5,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Neuroticism",
+          "type": "number"
+        },
+        "baseline_trust": {
+          "default": 0.3,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Baseline Trust",
+          "type": "number"
+        },
+        "baseline_fear": {
+          "default": 0.2,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Baseline Fear",
+          "type": "number"
+        },
+        "baseline_suspicion": {
+          "default": 0.2,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Baseline Suspicion",
+          "type": "number"
+        },
+        "tactic_susceptibility": {
+          "additionalProperties": {
+            "maximum": 3.0,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "propertyNames": {
+            "$ref": "#/$defs/Tactic"
+          },
+          "title": "Tactic Susceptibility",
+          "type": "object"
+        }
+      },
+      "required": [
+        "summary",
+        "speech_style"
+      ],
+      "title": "Personality",
+      "type": "object"
+    },
+    "Portrait": {
+      "additionalProperties": false,
+      "properties": {
+        "default": {
+          "type": "string",
+          "description": "Asset path or URL of the neutral portrait.",
+          "title": "Default"
+        },
+        "expressions": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "propertyNames": {
+            "$ref": "#/$defs/Emotion"
+          },
+          "title": "Expressions",
+          "type": "object"
+        },
+        "alt_text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Alt Text"
+        }
+      },
+      "required": [
+        "default"
+      ],
+      "title": "Portrait",
+      "type": "object"
+    },
+    "RedHerring": {
+      "additionalProperties": false,
+      "description": "A false lead. Must be resolvable: at least one clue debunks it.",
+      "properties": {
+        "id": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-z0-9][a-z0-9_\\-]*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "implicates": {
+          "items": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z0-9][a-z0-9_\\-]*$",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Implicates",
+          "type": "array"
+        },
+        "misleading_clue_ids": {
+          "items": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z0-9][a-z0-9_\\-]*$",
+            "type": "string"
+          },
+          "title": "Misleading Clue Ids",
+          "type": "array"
+        },
+        "debunked_by": {
+          "description": "Clue ids that disprove it.",
+          "items": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z0-9][a-z0-9_\\-]*$",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Debunked By",
+          "type": "array"
+        },
+        "explanation": {
+          "description": "The innocent truth behind the false lead.",
+          "title": "Explanation",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "description",
+        "implicates",
+        "debunked_by",
+        "explanation"
+      ],
+      "title": "RedHerring",
+      "type": "object"
+    },
+    "Secret": {
+      "additionalProperties": false,
+      "description": "Knowledge the character hides on purpose \u2014 what they hide, why, and what they say.",
+      "properties": {
+        "id": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-z0-9][a-z0-9_\\-]*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "content": {
+          "description": "The truth, from the character's point of view.",
+          "title": "Content",
+          "type": "string"
+        },
+        "topics": {
+          "description": "Keywords that make this item relevant to a question.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Topics",
+          "type": "array"
+        },
+        "disclosure": {
+          "$ref": "#/$defs/Disclosure",
+          "default": "secret"
+        },
+        "reveal_condition": {
+          "discriminator": {
+            "mapping": {
+              "all_of": "#/$defs/AllOfCondition",
+              "always": "#/$defs/AlwaysCondition",
+              "any_of": "#/$defs/AnyOfCondition",
+              "evidence_presented": "#/$defs/EvidencePresentedCondition",
+              "knowledge_revealed": "#/$defs/KnowledgeRevealedCondition",
+              "never": "#/$defs/NeverCondition",
+              "not": "#/$defs/NotCondition",
+              "tactic_used": "#/$defs/TacticUsedCondition",
+              "threshold": "#/$defs/ThresholdCondition"
+            },
+            "propertyName": "type"
+          },
+          "oneOf": [
+            {
+              "$ref": "#/$defs/ThresholdCondition"
+            },
+            {
+              "$ref": "#/$defs/EvidencePresentedCondition"
+            },
+            {
+              "$ref": "#/$defs/TacticUsedCondition"
+            },
+            {
+              "$ref": "#/$defs/KnowledgeRevealedCondition"
+            },
+            {
+              "$ref": "#/$defs/AlwaysCondition"
+            },
+            {
+              "$ref": "#/$defs/NeverCondition"
+            },
+            {
+              "$ref": "#/$defs/AllOfCondition"
+            },
+            {
+              "$ref": "#/$defs/AnyOfCondition"
+            },
+            {
+              "$ref": "#/$defs/NotCondition"
+            }
+          ],
+          "title": "Reveal Condition"
+        },
+        "clue_id": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z0-9][a-z0-9_\\-]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Clue Id"
+        },
+        "why_hidden": {
+          "description": "Motivation for hiding it (protects someone, shame...).",
+          "title": "Why Hidden",
+          "type": "string"
+        },
+        "cover_story": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The lie told about this topic until the secret is revealed.",
+          "title": "Cover Story"
+        },
+        "red_herring_id": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z0-9][a-z0-9_\\-]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Red Herring Id"
+        }
+      },
+      "required": [
+        "id",
+        "content",
+        "why_hidden"
+      ],
+      "title": "Secret",
+      "type": "object"
+    },
+    "Setting": {
+      "additionalProperties": false,
+      "properties": {
+        "place": {
+          "title": "Place",
+          "type": "string"
+        },
+        "era": {
+          "description": "e.g. '1920s England', 'present day'.",
+          "title": "Era",
+          "type": "string"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "locations": {
+          "description": "Searchable places; clue locations must be in this list.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Locations",
+          "type": "array"
+        }
+      },
+      "required": [
+        "place",
+        "era",
+        "description"
+      ],
+      "title": "Setting",
+      "type": "object"
+    },
+    "SolutionCriteria": {
+      "additionalProperties": false,
+      "description": "What the player must present when accusing to win the level.",
+      "properties": {
+        "required_clue_ids": {
+          "items": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z0-9][a-z0-9_\\-]*$",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Required Clue Ids",
+          "type": "array"
+        },
+        "must_establish": {
+          "items": {
+            "$ref": "#/$defs/TruthAspect"
+          },
+          "title": "Must Establish",
+          "type": "array"
+        }
+      },
+      "required": [
+        "required_clue_ids"
+      ],
+      "title": "SolutionCriteria",
+      "type": "object"
+    },
+    "Tactic": {
+      "enum": [
+        "empathy",
+        "pressure",
+        "accusation",
+        "evidence",
+        "bluff",
+        "flattery",
+        "threat",
+        "contradiction"
+      ],
+      "title": "Tactic",
+      "type": "string"
+    },
+    "TacticUsedCondition": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "tactic_used",
+          "default": "tactic_used",
+          "title": "Type",
+          "type": "string"
+        },
+        "tactic": {
+          "$ref": "#/$defs/Tactic"
+        },
+        "min_count": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Min Count",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "tactic"
+      ],
+      "title": "TacticUsedCondition",
+      "type": "object"
+    },
+    "ThresholdCondition": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "threshold",
+          "default": "threshold",
+          "title": "Type",
+          "type": "string"
+        },
+        "metric": {
+          "$ref": "#/$defs/Metric"
+        },
+        "op": {
+          "$ref": "#/$defs/Comparator"
+        },
+        "value": {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Value",
+          "type": "number"
+        }
+      },
+      "required": [
+        "metric",
+        "op",
+        "value"
+      ],
+      "title": "ThresholdCondition",
+      "type": "object"
+    },
+    "TimelineEvent": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-z0-9][a-z0-9_\\-]*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "time": {
+          "format": "date-time",
+          "title": "Time",
+          "type": "string"
+        },
+        "location": {
+          "title": "Location",
+          "type": "string"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "participant_ids": {
+          "items": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z0-9][a-z0-9_\\-]*$",
+            "type": "string"
+          },
+          "title": "Participant Ids",
+          "type": "array"
+        },
+        "involves_victim": {
+          "default": false,
+          "title": "Involves Victim",
+          "type": "boolean"
+        },
+        "witness_ids": {
+          "items": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z0-9][a-z0-9_\\-]*$",
+            "type": "string"
+          },
+          "title": "Witness Ids",
+          "type": "array"
+        },
+        "is_public_knowledge": {
+          "default": false,
+          "title": "Is Public Knowledge",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "time",
+        "location",
+        "description"
+      ],
+      "title": "TimelineEvent",
+      "type": "object"
+    },
+    "Truth": {
+      "additionalProperties": false,
+      "description": "What actually happened. Never shown to the player or to NPC prompts verbatim.",
+      "properties": {
+        "killer_id": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-z0-9][a-z0-9_\\-]*$",
+          "title": "Killer Id",
+          "type": "string"
+        },
+        "accomplice_ids": {
+          "items": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z0-9][a-z0-9_\\-]*$",
+            "type": "string"
+          },
+          "title": "Accomplice Ids",
+          "type": "array"
+        },
+        "motive": {
+          "title": "Motive",
+          "type": "string"
+        },
+        "means": {
+          "title": "Means",
+          "type": "string"
+        },
+        "opportunity": {
+          "title": "Opportunity",
+          "type": "string"
+        },
+        "summary": {
+          "description": "Full narrative of the crime, for the checker LLM.",
+          "title": "Summary",
+          "type": "string"
+        }
+      },
+      "required": [
+        "killer_id",
+        "motive",
+        "means",
+        "opportunity",
+        "summary"
+      ],
+      "title": "Truth",
+      "type": "object"
+    },
+    "TruthAspect": {
+      "description": "What a clue helps establish. An accusation needs motive, means and opportunity.",
+      "enum": [
+        "motive",
+        "means",
+        "opportunity",
+        "identity",
+        "alibi_break"
+      ],
+      "title": "TruthAspect",
+      "type": "string"
+    },
+    "Victim": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "age": {
+          "anyOf": [
+            {
+              "maximum": 130,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Age"
+        },
+        "occupation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Occupation"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "cause_of_death": {
+          "title": "Cause Of Death",
+          "type": "string"
+        },
+        "found_at": {
+          "title": "Found At",
+          "type": "string"
+        },
+        "found_time": {
+          "format": "date-time",
+          "title": "Found Time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "description",
+        "cause_of_death",
+        "found_at",
+        "found_time"
+      ],
+      "title": "Victim",
+      "type": "object"
+    },
+    "VoiceProfile": {
+      "additionalProperties": false,
+      "properties": {
+        "voice_id": {
+          "description": "Voice identifier in the TTS provider.",
+          "title": "Voice Id",
+          "type": "string"
+        },
+        "provider": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "e.g. 'elevenlabs', 'piper'.",
+          "title": "Provider"
+        },
+        "language": {
+          "default": "en",
+          "title": "Language",
+          "type": "string"
+        },
+        "speaking_rate": {
+          "default": 1.0,
+          "maximum": 2.0,
+          "minimum": 0.5,
+          "title": "Speaking Rate",
+          "type": "number"
+        },
+        "style_notes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Style Notes"
+        }
+      },
+      "required": [
+        "voice_id"
+      ],
+      "title": "VoiceProfile",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": "1.0",
+      "default": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "id": {
+      "maxLength": 64,
+      "minLength": 1,
+      "pattern": "^[a-z0-9][a-z0-9_\\-]*$",
+      "title": "Id",
+      "type": "string"
+    },
+    "title": {
+      "title": "Title",
+      "type": "string"
+    },
+    "synopsis": {
+      "description": "Public briefing shown to the player at the start.",
+      "title": "Synopsis",
+      "type": "string"
+    },
+    "difficulty": {
+      "maximum": 10,
+      "minimum": 1,
+      "title": "Difficulty",
+      "type": "integer"
+    },
+    "setting": {
+      "$ref": "#/$defs/Setting"
+    },
+    "victim": {
+      "$ref": "#/$defs/Victim"
+    },
+    "truth": {
+      "$ref": "#/$defs/Truth"
+    },
+    "timeline": {
+      "items": {
+        "$ref": "#/$defs/TimelineEvent"
+      },
+      "minItems": 1,
+      "title": "Timeline",
+      "type": "array"
+    },
+    "clues": {
+      "items": {
+        "$ref": "#/$defs/Clue"
+      },
+      "minItems": 1,
+      "title": "Clues",
+      "type": "array"
+    },
+    "red_herrings": {
+      "items": {
+        "$ref": "#/$defs/RedHerring"
+      },
+      "title": "Red Herrings",
+      "type": "array"
+    },
+    "characters": {
+      "items": {
+        "$ref": "#/$defs/Character"
+      },
+      "minItems": 2,
+      "title": "Characters",
+      "type": "array"
+    },
+    "solution": {
+      "$ref": "#/$defs/SolutionCriteria"
+    }
+  },
+  "required": [
+    "id",
+    "title",
+    "synopsis",
+    "difficulty",
+    "setting",
+    "victim",
+    "truth",
+    "timeline",
+    "clues",
+    "characters",
+    "solution"
+  ],
+  "title": "Case",
+  "type": "object"
+}

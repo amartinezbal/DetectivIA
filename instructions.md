@@ -1,0 +1,143 @@
+# How to play DetectivIA
+
+You are a detective. Someone has been murdered, and everyone who was in the house is still
+there. Search the rooms for evidence, question the people in the house, and name the
+killer.
+
+The characters are played by an AI running on your own GPU. You talk to them in plain
+English, and **how you talk matters**. Someone you treat kindly may trust you with what they
+saw. Someone you push too hard may get scared, get suspicious, or refuse to speak to you.
+Some of them will lie.
+
+## 1. Start the game
+
+You need two terminals, both opened in the project folder (`~/PycharmProjects/DetectivIA`).
+
+**Terminal 1: start the AI** and leave it running:
+
+```bash
+./infra/ollama/serve.sh
+```
+
+**Terminal 2: start the game:**
+
+```bash
+uv run detectivia-play
+```
+
+The first reply takes a few extra seconds while the model loads. After that, each answer
+takes about 3–9 seconds.
+
+## 2. Commands
+
+Anything you type that doesn't start with `/` is said out loud to the person you're
+talking to.
+
+| Command | What it does |
+|---|---|
+| `/cast` | List the people in the house |
+| `/talk <name>` | Start talking to someone. A first name or id works: `/talk rosa` |
+| `/locations` | List the places you can search |
+| `/search <place>` | Search a place for evidence: `/search study` |
+| `/inv` | List the evidence you hold |
+| `/show <clue> [words]` | Show a piece of evidence to the person you're talking to, optionally with a remark: `/show torn_letter Explain this.` |
+| `/state` | See the current person's trust, fear and suspicion |
+| `/accuse` | Name the killer. **This ends the game.** |
+| `/debug` | Show how the game interpreted your last line (see below) |
+| `/help` | Show the commands |
+| `/quit` | Leave the game |
+
+Evidence is referred to by its id, shown in brackets when you find it, e.g.
+`[torn_letter]`. Use `/inv` to see them again.
+
+## 3. How interrogation works
+
+Every character has a level of **trust**, **fear** and **suspicion** toward you. Each line
+you say is read as one or more approaches:
+
+| Approach | Example | Usual effect |
+|---|---|---|
+| Empathy | "This must be very hard for you." | Trust goes up |
+| Flattery | "Someone as sharp as you must have noticed something." | Trust up, but overdo it and they grow suspicious |
+| Pressure | "Answer the question." | Fear goes up, trust down |
+| Accusation | "You're lying to me." | Fear and suspicion go up |
+| Threat | "Talk, or you'll spend the night in a cell." | Big jump in fear; trust drops sharply |
+| Evidence | `/show gate_log` | Fear goes up; can unlock what they're hiding |
+| Bluff | "We already know about the money." | Can work, but if they see through it, trust falls |
+| Contradiction | "You said you were in bed, yet this receipt..." | Strong, but only once they've actually lied to you |
+
+Things to know:
+
+- **People differ.** A timid maid opens up to kindness and freezes under threats. A proud
+  aristocrat responds to flattery. A guilty man may only crack when faced with hard
+  evidence.
+- **Repetition wears off.** Each time you use the same approach on the same person, it
+  works a little less.
+- **Push too hard and they shut down.** A very suspicious person may refuse to talk for a
+  couple of turns. Give them a moment, or be kind, and they'll come back.
+- **Secrets have triggers.** Someone may only tell you what they saw once they trust you
+  enough, once you show them the right piece of evidence, or once they're frightened
+  enough. Asking about the right subject matters too.
+- **Open questions help.** "Is there anything else you're not telling me?" can bring out
+  something they're ready to share.
+- **Testimony is evidence.** When someone tells you something important, it's added to
+  your evidence (`New evidence [...]`) and you can show it to others.
+
+## 4. Making an accusation
+
+When you're ready, type `/accuse`. You'll be asked:
+
+1. **Who** is the killer
+2. **Why** they did it (the motive)
+3. **How** they did it (the method)
+4. **Which evidence** proves it: the evidence ids, separated by spaces
+
+You can back out at the final confirmation. Once you confirm, the case is closed.
+
+**Scoring (out of 100):**
+
+| | Points |
+|---|---|
+| Correct killer | 50. Name the wrong person and you score 0. |
+| Correct motive | 20 (10 if partly right) |
+| Correct method | 20 (10 if partly right) |
+| Key evidence cited | up to 10 |
+
+90 or more makes you a *Master detective*, 70 or more an *Inspector*. After the verdict, the
+game tells you what really happened.
+
+## 5. Tips
+
+- Search every room early. Evidence is your strongest tool.
+- Talk to the witnesses before the suspects. Witnesses often know something that unlocks a
+  suspect.
+- Watch `/state`. If fear is high and trust is low, you may get more by changing tack.
+- Remember what people tell you. A lie you catch is worth confronting them with later.
+- Don't accuse on a hunch. Motive, method and evidence all add to your score.
+
+## 6. Seeing how the game reads you
+
+Start with `uv run detectivia-play --debug`, or type `/debug` during play, to see what
+happens behind each answer:
+
+```
+[tactics  empathy:0.9]                 how your line was read
+[topics   argument, evening]           what you were asking about
+[delta    trust +0.16 ...]             how their feelings changed
+[action   reveal reveal=[...]]         what they decided to do (reveal, lie, deflect...)
+[check    ok]                          the reply was checked for slips
+```
+
+This shows hidden information, so it spoils some of the mystery.
+
+## 7. Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| `Can't reach the LLM` | The AI isn't running. Start `./infra/ollama/serve.sh` in another terminal. |
+| `model "qwen3:8b" not found` | Download it once: `ollama pull qwen3:8b` |
+| Replies are very slow | Check `ollama ps` shows `100% GPU`. Close other programs using the GPU. |
+| Warning about `VIRTUAL_ENV` | Harmless. Run `deactivate` first to hide it. |
+| `ollama: command not found` | Add `~/.local/bin` to your `PATH`, or run `~/.local/ollama/bin/ollama` directly. |
+
+To play another case: `uv run detectivia-play path/to/case.json`.

@@ -1,0 +1,296 @@
+{
+  "$defs": {
+    "Emotion": {
+      "description": "Displayed emotional state; drives portrait expression and TTS style.",
+      "enum": [
+        "neutral",
+        "calm",
+        "nervous",
+        "defensive",
+        "angry",
+        "afraid",
+        "sad",
+        "relieved",
+        "smug"
+      ],
+      "title": "Emotion",
+      "type": "string"
+    },
+    "PatchSource": {
+      "enum": [
+        "rl_policy",
+        "difficulty",
+        "designer"
+      ],
+      "title": "PatchSource",
+      "type": "string"
+    },
+    "RevealRecord": {
+      "additionalProperties": false,
+      "properties": {
+        "item_id": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-z0-9][a-z0-9_\\-]*$",
+          "title": "Item Id",
+          "type": "string"
+        },
+        "clue_id": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z0-9][a-z0-9_\\-]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Clue Id"
+        },
+        "turn_index": {
+          "minimum": 0,
+          "title": "Turn Index",
+          "type": "integer"
+        },
+        "trigger": {
+          "description": "Human-readable reason, e.g. 'trust>0.6'.",
+          "title": "Trigger",
+          "type": "string"
+        }
+      },
+      "required": [
+        "item_id",
+        "turn_index",
+        "trigger"
+      ],
+      "title": "RevealRecord",
+      "type": "object"
+    },
+    "StrategyPatch": {
+      "additionalProperties": false,
+      "description": "An adjustment to how an NPC resists the player, layered on top of its personality.\n\nPatches are how difficulty rises between levels: if a player wins every case with\nflattery, the RL policy can emit a patch that makes NPCs resistant to flattery.",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/PatchSource"
+        },
+        "level": {
+          "description": "Game level at which the patch was applied.",
+          "minimum": 0,
+          "title": "Level",
+          "type": "integer"
+        },
+        "tactic_resistance": {
+          "additionalProperties": {
+            "maximum": 3.0,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "propertyNames": {
+            "$ref": "#/$defs/Tactic"
+          },
+          "title": "Tactic Resistance",
+          "type": "object"
+        },
+        "threshold_shift": {
+          "default": 0.0,
+          "maximum": 0.5,
+          "minimum": -0.5,
+          "title": "Threshold Shift",
+          "type": "number"
+        },
+        "bluff_detection": {
+          "anyOf": [
+            {
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Bluff Detection"
+        },
+        "prompt_directive": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Prompt Directive"
+        },
+        "created_at": {
+          "format": "date-time",
+          "title": "Created At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "description",
+        "source",
+        "level"
+      ],
+      "title": "StrategyPatch",
+      "type": "object"
+    },
+    "Tactic": {
+      "enum": [
+        "empathy",
+        "pressure",
+        "accusation",
+        "evidence",
+        "bluff",
+        "flattery",
+        "threat",
+        "contradiction"
+      ],
+      "title": "Tactic",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "case_id": {
+      "maxLength": 64,
+      "minLength": 1,
+      "pattern": "^[a-z0-9][a-z0-9_\\-]*$",
+      "title": "Case Id",
+      "type": "string"
+    },
+    "character_id": {
+      "maxLength": 64,
+      "minLength": 1,
+      "pattern": "^[a-z0-9][a-z0-9_\\-]*$",
+      "title": "Character Id",
+      "type": "string"
+    },
+    "trust": {
+      "maximum": 1.0,
+      "minimum": 0.0,
+      "title": "Trust",
+      "type": "number"
+    },
+    "fear": {
+      "maximum": 1.0,
+      "minimum": 0.0,
+      "title": "Fear",
+      "type": "number"
+    },
+    "suspicion": {
+      "maximum": 1.0,
+      "minimum": 0.0,
+      "title": "Suspicion",
+      "type": "number"
+    },
+    "emotion": {
+      "$ref": "#/$defs/Emotion",
+      "default": "neutral"
+    },
+    "turn_count": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Turn Count",
+      "type": "integer"
+    },
+    "reveals": {
+      "items": {
+        "$ref": "#/$defs/RevealRecord"
+      },
+      "title": "Reveals",
+      "type": "array"
+    },
+    "revealed_item_ids": {
+      "items": {
+        "maxLength": 64,
+        "minLength": 1,
+        "pattern": "^[a-z0-9][a-z0-9_\\-]*$",
+        "type": "string"
+      },
+      "title": "Revealed Item Ids",
+      "type": "array",
+      "uniqueItems": true
+    },
+    "revealed_clue_ids": {
+      "items": {
+        "maxLength": 64,
+        "minLength": 1,
+        "pattern": "^[a-z0-9][a-z0-9_\\-]*$",
+        "type": "string"
+      },
+      "title": "Revealed Clue Ids",
+      "type": "array",
+      "uniqueItems": true
+    },
+    "evidence_seen": {
+      "items": {
+        "maxLength": 64,
+        "minLength": 1,
+        "pattern": "^[a-z0-9][a-z0-9_\\-]*$",
+        "type": "string"
+      },
+      "title": "Evidence Seen",
+      "type": "array",
+      "uniqueItems": true
+    },
+    "tactic_counts": {
+      "additionalProperties": {
+        "type": "integer"
+      },
+      "propertyNames": {
+        "$ref": "#/$defs/Tactic"
+      },
+      "title": "Tactic Counts",
+      "type": "object"
+    },
+    "contradictions_caught": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Contradictions Caught",
+      "type": "integer"
+    },
+    "bluffs_detected": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Bluffs Detected",
+      "type": "integer"
+    },
+    "shut_down": {
+      "default": false,
+      "title": "Shut Down",
+      "type": "boolean"
+    },
+    "patched_strategies": {
+      "items": {
+        "$ref": "#/$defs/StrategyPatch"
+      },
+      "title": "Patched Strategies",
+      "type": "array"
+    }
+  },
+  "required": [
+    "case_id",
+    "character_id",
+    "trust",
+    "fear",
+    "suspicion"
+  ],
+  "title": "NPCState",
+  "type": "object"
+}
