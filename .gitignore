@@ -25,6 +25,13 @@ training/runs/
 *.safetensors
 wandb/
 
+# Local data
+data/
+
+# Case generator: per-player learned difficulty and rejected drafts (local state)
+data/casegen/difficulty_state.json
+data/casegen/rejected/
+
 # IDE / OS
 .idea/
 .vscode/

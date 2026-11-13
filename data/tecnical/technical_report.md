@@ -1,8 +1,8 @@
 # DetectivIA: technical report
 
-**State as of 2026-11-11.** A memory refresh: what exists, how it works, and why each
+**State as of 2026-11-13.** A memory refresh: what exists, how it works, and why each
 decision was taken. Read sections 1–2 for the big picture, 11 for the decision log, 13 for
-what to do next.
+what to do next. The case generator is section 7b.
 
 ---
 
@@ -15,7 +15,8 @@ NPCs harder to crack based on how *you* play.
 
 Each case is a JSON file: victim, killer, motive, means, opportunity, timeline, clues, red
 herrings, and characters with personality, knowledge, secrets and the conditions for
-revealing each piece. Later, one LLM will generate cases and another will check them.
+revealing each piece. Cases are hand-written (the reference case) or generated: code lays out
+the structure, one LLM writes the fiction and another reviews it (§7b).
 
 Long-term plan: start on API or local models, then train and serve our own models (vLLM).
 
@@ -28,13 +29,13 @@ Long-term plan: start on API or local models, then train and serve our own model
 | LLM provider layer | Done: `anthropic`, `openai`(-compatible), `vllm`, `ollama`, `fake`; per-role profiles. |
 | Core game loop | Done and playable in the terminal (`uv run detectivia-play`). |
 | Local model | qwen3:8b on Ollama, on the RTX 3060 (Vulkan backend, see §3). |
-| Tests | 107 passing (fake LLMs, ~2 s). Ruff + strict mypy clean. |
+| Tests | 139 passing (fake LLMs, ~3 s): 107 core and backend + 32 case generator. Ruff + strict mypy clean. |
 | Backend API | Skeleton only: `/health`, `/cases`. The game loop is not exposed over HTTP yet. |
-| Workers | Skeleton: one `check_case` job (arq/Redis). |
+| Workers | `check_case` and `generate_case` jobs (arq/Redis); the case generator lives here. |
 | Frontend | Skeleton: Vite + React page listing cases. |
-| Training / RL | Not started. Hooks exist (`StrategyPatch`, `InterrogationTurn` logs). |
+| Training / RL | Case-structure difficulty is learned from play (§7b). NPC `StrategyPatch` RL and fine-tuning not started. |
 | Voice (STT/TTS) | Not started. `VoiceProfile` exists on characters. |
-| Case generation by LLM | Not started. JSON Schemas are exported for it. |
+| Case generation by LLM | Done: `detectivia-casegen` (generator + checker + adaptive difficulty), on local qwen3:8b. See §7b. |
 
 ## 3. Environment and tooling
 
@@ -72,11 +73,12 @@ DetectivIA/
 │       ├── engine/           game loop, CLI (§7)
 │       └── schemas.py        JSON Schema export
 ├── backend/                  FastAPI (skeleton)
-├── workers/                  arq jobs (skeleton)
+├── workers/                  arq jobs + casegen/ (case generator, checker, difficulty learner; §7b)
 ├── training/                 RL / fine-tuning (placeholder; ML deps behind --extra ml)
 ├── frontend/                 Vite + React + TS (skeleton)
 ├── infra/                    Dockerfiles, ollama/serve.sh
-├── data/cases/               case JSON (ashcombe_manor.json = reference case)
+├── data/cases/               case JSON (ashcombe_manor.json = reference case; generated/ = LLM-made)
+├── data/casegen/             generation reports, rejected drafts, learned difficulty
 ├── data/tecnical/            this report
 ├── instructions.md           player guide
 ├── AGENTS.md / CLAUDE.md     project brief + conventions for coding agents
@@ -339,6 +341,82 @@ and append the `InterrogationTurn`.
 - At startup it checks the LLM with a tiny call and prints a hint if Ollama isn't running.
 - `--debug` prints each turn's tactics, topics, delta, action, style, retries and checks.
 
+## 7b. Case generator (`detectivia_workers.casegen`)
+
+Lives in `workers/src/detectivia_workers/casegen/` (its own README has the commands). It
+generates cases with the local model, checks them, and tunes their difficulty from play.
+CLI: `uv run detectivia-casegen generate | play | status | check`. arq job: `generate_case`.
+
+### 7b.1 Pipeline
+
+```
+knobs -> blueprint -> premise -> cast -> truth -> timeline -> clues -> knowledge x character
+      -> assemble (Case validation) -> lint + playtest bot -> checker LLM -> repair -> store
+```
+
+| Step | Who | What |
+|---|---|---|
+| Blueprint (`blueprint.py`) | code | The whole structure: number of suspects and witnesses, the killer, one required clue each for motive / means / opportunity (searchable, or held by a character), every reveal condition, red herrings (misleading clue + debunking clue + the target's secret), the killer's motive secret and confession. Uses slot ids. |
+| Stages (`stages.py`) | generator LLM | The fiction for each slot, in small structured calls. Each output is validated in code; problems are fed back and the model retries (3 attempts). |
+| Assemble (`draft.py`) | code | Ids from the invented names, slot references substituted, topics normalised, personality baselines and tactic susceptibility derived from the blueprint. Then strict `Case` validation. |
+| Lint + playtest (`checker.py`, `playtest.py`) | code | Generator rules (suspect cap, killer's alibi false, evidence nameable by the player). A scripted detective plays the case through the real `GameSession` and must obtain every reachable clue; its turn count is the case's *par*. |
+| Checker (`checker.py`) | checker LLM | One verdict per text in four checks: spoilers in public text, each key clue proves its aspect, timeline agrees with the story, each character's statements agree with both. |
+| Repair (`pipeline.py`) | both | Each major finding goes back to the stage that wrote that text; re-assemble and re-review, 2 rounds. Major findings left = rejected. |
+
+Storage: accepted cases in `data/cases/generated/`, a report per case in
+`data/casegen/reports/`, rejected drafts in `data/casegen/rejected/` (git-ignored).
+
+### 7b.2 Difficulty knobs and learning (`difficulty.py`)
+
+Hard limit: **at most 5 suspects** (`MAX_SUSPECTS`). Seven knobs in [0, 1], higher = harder:
+`suspects` (2–5), `red_herrings` (0–3), `testimony` (how many of the 3 key clues come from a
+character rather than a search), `gates` (thresholds 0.45–0.85), `chains` (0–2 levels of
+prerequisite reveals), `evidence_gating` (evidence instead of rapport / on top of it),
+`guardedness` (starting wariness, tactic susceptibility). `Case.difficulty` is their mean
+mapped to 1–10.
+
+`DifficultyLearner` updates the knobs after each playthrough of a generated case:
+- **Performance** in [0, 1] = 75% accusation score + 25% pace (full marks up to twice the
+  bot's par). Wrong accusation = 0. Quitting teaches nothing.
+- **Player model:** `performance ~ bias - weights . knobs`, updated by a normalised
+  least-mean-squares step. Cases are generated with Gaussian noise (σ 0.1) on the knobs so
+  the weights can separate the knobs that trouble this player from those that don't.
+- **Update:** knobs move by `0.4 x (performance - 0.7)` on average, split in proportion to
+  the weights.
+- State is one JSON file (`data/casegen/difficulty_state.json`, git-ignored): one per player
+  later. In simulation it settles on the target within about 20 plays.
+
+This is the case-structure half of difficulty. Per-NPC `StrategyPatch`es (§5.4) are a
+separate lever and nothing emits them yet.
+
+### 7b.3 What was learned running it on qwen3:8b
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| Reviewer returned "no problems" for a case with four planted errors (found 1) | Asked to "list problems", an 8B model returns an empty list | One verdict per text (`ok: true/false`) for every text under review: 4 of 4 found |
+| Reviewer flagged "a quarter past eleven" against 23:15 as a contradiction | 12-hour speech vs 24-hour timeline | Timeline shown in both forms, plus an explicit note in the prompt |
+| Timeline stage failed 3 times | The model listed the victim (who has no id) and full names as participants | Names are resolved to ids in code; the victim becomes `involves_victim` |
+| Stage failed on `alibi_actual` three times | Fields with a default are optional in the JSON schema, and the model skips optional fields | Every field the stage needs is required (may be empty) |
+| Big Five values of 7 or 70 | Scale drift | Normalised to [0, 1] in code |
+| Event times like "22:45", or dated after a post-midnight discovery | Model ignores the ISO format / the date change | Clock-only times are read on the discovery date; evening events move to the day before |
+| A 1970s-kitchen case dated 1926 | The prompt's example date was copied | The prompt gives the format, not an example |
+| Clue says 22:45, timeline says 22:15 | Truth summary had no clock times, so each stage invented its own | Truth must contain clock times; later stages are told to copy them; a finding on a testimony also regenerates its clue |
+
+### 7b.4 Measured on qwen3:8b (RTX 3060)
+
+Small sample: 6 single-attempt runs at levels 3–4 on 2026-11-13, after the fixes above.
+
+| Outcome | Runs | Notes |
+|---|---|---|
+| Accepted | 2 | 182 s and 194 s, 25 LLM calls each, 2 repairs each. In `data/cases/generated/`. |
+| Rejected by the checker | 2 | ~290 s, 35–41 calls. A statement still contradicted the timeline after 2 repair rounds. |
+| Stage failed | 2 | Post-midnight timeline dates; an invented red herring when none was asked for. Both causes fixed afterwards, not re-measured. |
+
+So about one attempt in three produced an accepted case, before the last two fixes. The
+checker (same 8B model) gave 0 major findings on the reference case and found 4 of 4 errors
+planted in a copy of it.
+
+
 ## 8. NPC variety and coherence
 
 Goal: NPCs shouldn't repeat themselves, but should stay true to their personality and state.
@@ -362,7 +440,7 @@ Goal: NPCs shouldn't repeat themselves, but should stay true to their personalit
   dropped from **0.65** to about **0.5–0.6**, with every reply keeping the same alibi facts
   in his own slang.
 
-## 9. Tests (`packages/core/tests`, 107)
+## 9. Tests (`packages/core/tests`, 107; `workers/tests`, 32)
 
 | File | Covers |
 |---|---|
@@ -371,6 +449,8 @@ Goal: NPCs shouldn't repeat themselves, but should stay true to their personalit
 | `test_reveal_rules.py` | Each reveal rule, threshold edges, chains, the per-turn cap, evidence priority, lie vs deflect, shutdown and recovery, patches, dynamics. Also **fuzzed invariants** over 1,000 random states. |
 | `test_session.py` | Full pipeline with fakes, evidence presentation, leak, missing-reveal and quote logic, accusation scoring. Also a **solvability bot** that plays the case through the real engine and must obtain every clue the validator says is reachable. |
 | `test_variety.py` | Repetition detector, delivery choice, mood mapping, cast list, invented-fact filter, language guard, sampling params |
+| `workers/tests/test_casegen.py` | Whole generator pipeline with a scripted LLM: every difficulty level and 40 random knob settings give a valid case the bot can solve; suspect cap; stage retry with fed-back problems; checker quote verification, targeted repair, rejection, fail-open; storage |
+| `workers/tests/test_difficulty.py` | Performance signal, update direction, bounds, convergence to the target and learning which knobs matter for simulated players |
 
 Test helpers: `FakeProvider` (queued replies or a default), and `FairJudge` (a fake judge
 that confirms every required reveal by quoting the reply).
@@ -413,6 +493,11 @@ every bug in §10 passed the fake-LLM tests.
 | Variety from mood and personality, not noise | Coherent variety; sampling alone didn't work | Higher temperature or penalties |
 | Code guards (language, repetition) before the judge | Cheap and deterministic | More LLM checks |
 | Classifier and judge at temperature 0 | Consistent judgments | Model default 0.6 |
+| Case structure built by code, fiction by the LLM | An 8B model can't write a valid 500-line case; code makes every case solvable and makes difficulty exact | One LLM call writing the whole case JSON |
+| Case generator on local qwen3:8b | No paid APIs for now | A stronger API model as generator |
+| Checker gives a verdict per text, with verified quotes | Small reviewers default to "no problems" and hallucinate findings | An open "list the problems" review |
+| Difficulty as 7 learned knobs, only the suspect cap (5) fixed | Difficulty should follow the player, not be hand-set | Fixed difficulty tiers |
+| Tiny online learner (linear player model) for the knobs | A handful of plays per player; must adapt fast and be inspectable | Deep RL (far too little data) |
 
 ## 12. Known issues and limitations
 
@@ -428,31 +513,45 @@ every bug in §10 passed the fake-LLM tests.
   fine, but it depends on the topic keywords written in the case.
 - **Docker services can't reach Ollama yet:** `extra_hosts` is set, but Ollama binds to
   127.0.0.1 and this is untested (see `.env.example`).
-- The backend doesn't expose the game; the frontend only lists cases.
+- The backend doesn't expose the game; the frontend only lists cases (and `/cases` does not
+  list `data/cases/generated/` yet).
+- **Case generator yield:** see §7b.4; the CLI retries with a new seed (`--tries`, default 3).
+- **Generated cases are consistent, not clever:** the 8B checker catches plain contradictions
+  (wrong person, time, place, spoilers), not plot holes such as a body found in a different
+  room from the murder with nobody moving it. Read a case before giving it to other players.
+- **The difficulty learner is tested only in simulation**; its step sizes (§7b.2) have not
+  been tuned on real play yet.
 
 ## 13. Suggested next steps
 
-1. **Commit** the work since `20d9aa7` (variety and language guards).
-2. **Expose the engine over HTTP/WebSocket** in the backend (session store in Redis or
-   Postgres) and build the character-selection UI in the frontend.
-3. **Persist `InterrogationTurn`s**: this is the RL and fine-tuning dataset.
-4. **Voice:** STT (e.g. Whisper) in, TTS out using `VoiceProfile`. The judge-before-speak
+1. **Commit** the work since `20d9aa7` (variety and language guards, case generator).
+2. **Play generated cases** (`uv run detectivia-casegen play`) and tune the learner's step
+   sizes and the performance formula on real results.
+3. **Expose the engine over HTTP/WebSocket** in the backend (session store in Redis or
+   Postgres), list generated cases, call `generate_case` and the learner per player, and
+   build the character-selection UI in the frontend.
+4. **Persist `InterrogationTurn`s**: this is the RL and fine-tuning dataset. Generated cases
+   now give it the variety of casts and settings it needs.
+5. **Voice:** STT (e.g. Whisper) in, TTS out using `VoiceProfile`. The judge-before-speak
    design means replies can't be streamed to TTS until they've been checked.
-5. **Case generator + checker pipeline** in workers: generator LLM → `Case` validation +
-   `reachable_clues` → checker LLM → publish.
-6. **RL difficulty:** a policy that emits `StrategyPatch`es between levels from the logged
-   turns.
-7. **Performance:** upgrade the NVIDIA driver (CUDA); consider running the classifier and a
-   prefetch in parallel; profile prompt sizes.
-8. **Fine-tune an NPC model** on good turns and serve it via vLLM. It's a config switch
-   (`DETECTIVIA_LLM_PROFILES`).
+6. **Raise generator yield and depth:** a second checker pass over the whole plot (body
+   location, who could know what), `related_event_ids`, more themes.
+7. **RL on NPCs:** a policy that emits `StrategyPatch`es between levels from the logged
+   turns, alongside the case-structure knobs.
+8. **Performance:** upgrade the NVIDIA driver (CUDA); consider running the classifier and a
+   prefetch in parallel; run the per-character generator calls in parallel.
+9. **Fine-tune** the classifier and judge first (measurable labels), then an NPC model on
+   good turns, and serve via vLLM. It's a config switch (`DETECTIVIA_LLM_PROFILES`).
 
 ## 14. Quick reference
 
 ```bash
 ./infra/ollama/serve.sh                       # start the local LLM (keep running)
 uv run detectivia-play --debug                # play with the engine trace
-uv run pytest                                 # 107 tests, ~2 s, no LLM needed
+uv run detectivia-casegen generate            # write a new case at the learned difficulty (3-6 min)
+uv run detectivia-casegen play                # play the next generated case; tunes the difficulty
+uv run detectivia-casegen status              # learned knobs and play history
+uv run pytest                                 # 139 tests, ~3 s, no LLM needed
 uv run ruff check . && uv run mypy packages/core/src backend/src workers/src
 uv run python -m detectivia_core.schemas frontend/src/generated/schemas   # export schemas
 docker compose up --build                     # full stack (backend/worker/frontend/redis/postgres)
@@ -471,3 +570,6 @@ ollama ps                                     # confirm the model is on the GPU
 | Retry budget | `engine/session.py` (`MAX_STYLE_RETRIES`) |
 | Scoring | `engine/scoring.py` |
 | Models and sampling per role | `.env` |
+| Difficulty knobs, suspect cap, learner step sizes | `workers/.../casegen/difficulty.py` |
+| Case structure per knob | `workers/.../casegen/blueprint.py` |
+| Generator and checker prompts | `workers/.../casegen/stages.py`, `checker.py` |

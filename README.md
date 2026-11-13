@@ -9,7 +9,7 @@ defined by a JSON file, and an RL policy makes NPCs harder to crack as you clear
 |---|---|
 | `packages/core` | `detectivia_core`: shared domain models and the LLM provider layer. Every Python service depends on it. |
 | `backend` | FastAPI game API |
-| `workers` | Background jobs (arq/Redis): case generation and checking, TTS |
+| `workers` | Background jobs (arq/Redis) and the case generator: `uv run detectivia-casegen generate / play / status` (see `workers/src/detectivia_workers/casegen/README.md`) |
 | `training` | RL difficulty policy, NPC model fine-tuning (ML deps are opt-in) |
 | `frontend` | React + Vite + TypeScript (pnpm) |
 | `infra` | Dockerfiles; `docker-compose.yml` is at the repo root |

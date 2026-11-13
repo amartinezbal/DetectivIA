@@ -8,6 +8,9 @@ dependencies = [
     "arq>=0.26",
 ]
 
+[project.scripts]
+detectivia-casegen = "detectivia_workers.casegen.cli:main"
+
 [tool.uv.sources]
 detectivia-core = { workspace = true }
 

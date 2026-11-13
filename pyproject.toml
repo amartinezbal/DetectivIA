@@ -29,7 +29,7 @@ known-first-party = ["detectivia_core", "detectivia_backend", "detectivia_worker
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-testpaths = ["packages/core/tests", "backend/tests"]
+testpaths = ["packages/core/tests", "backend/tests", "workers/tests"]
 
 [tool.mypy]
 python_version = "3.11"
