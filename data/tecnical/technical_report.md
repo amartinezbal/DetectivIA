@@ -28,14 +28,14 @@ Long-term plan: start on API or local models, then train and serve our own model
 | Domain models | Done: case, character, reveal conditions, NPC state, tactics, validation + solvability check. |
 | LLM provider layer | Done: `anthropic`, `openai`(-compatible), `vllm`, `ollama`, `fake`; per-role profiles. |
 | Core game loop | Done and playable in the terminal (`uv run detectivia-play`). |
-| Local model | qwen3:8b on Ollama, on the RTX 3060 (Vulkan backend, see §3). |
-| Tests | 139 passing (fake LLMs, ~3 s): 107 core and backend + 32 case generator. Ruff + strict mypy clean. |
+| Local models | On Ollama, RTX 3060 (see §3): mistral-nemo for characters, classifier, judge and case writer; qwen3:14b (thinking off) for the case checker. One loaded at a time. |
+| Tests | 172 passing (fake LLMs, ~4 s): 112 core and backend + 60 case generator. Ruff + strict mypy clean. |
 | Backend API | Skeleton only: `/health`, `/cases`. The game loop is not exposed over HTTP yet. |
 | Workers | `check_case` and `generate_case` jobs (arq/Redis); the case generator lives here. |
 | Frontend | Skeleton: Vite + React page listing cases. |
 | Training / RL | Case-structure difficulty is learned from play (§7b). NPC `StrategyPatch` RL and fine-tuning not started. |
 | Voice (STT/TTS) | Not started. `VoiceProfile` exists on characters. |
-| Case generation by LLM | Done: `detectivia-casegen` (generator + checker + adaptive difficulty), on local qwen3:8b. See §7b. |
+| Case generation by LLM | Done: `detectivia-casegen` (generator + checker + adaptive difficulty), on the local models. See §7b and `comparisson.md`. |
 
 ## 3. Environment and tooling
 
@@ -48,17 +48,17 @@ Long-term plan: start on API or local models, then train and serve our own model
 - **Ruff** with `E501` ignored (the formatter enforces line length, prompt strings stay
   intact). **mypy strict** with the pydantic plugin.
 
-### Local LLM: Ollama + qwen3:8b
+### Local LLMs: Ollama, mistral-nemo + qwen3:14b
 
 | Fact | Detail |
 |---|---|
 | Install | `~/.local/ollama` (no sudo; the official `.tar.zst` was extracted with Python's `zstandard` because there's no `zstd` binary). Binary linked at `~/.local/bin/ollama`. |
-| Models | `~/.ollama/models`; qwen3:8b ≈ 5.2 GB on disk. |
+| Models | `~/.ollama/models`; mistral-nemo 7.1 GB and qwen3:14b 9.3 GB on disk. qwen3:8b, used until 2026-11-13, was deleted. |
 | Start | `./infra/ollama/serve.sh`. It isn't a system service, so start it each session. |
-| Server settings | 16k context (Ollama's default context is small and it **silently truncates**), flash attention, q8 KV cache, keep-alive 30 min, 2 parallel slots. |
-| GPU | RTX 3060 12 GB. The model sits 100% on the GPU, using 7.6 GB. |
+| Server settings | Flash attention, q8 KV cache, keep-alive 30 min, 2 parallel slots, `OLLAMA_MAX_LOADED_MODELS=1`. Context is set per request (`num_ctx` 8192); the provider warns when a prompt would be cut, because Ollama truncates silently. |
+| GPU | RTX 3060 12 GB. mistral-nemo uses 8.2 GB, qwen3:14b 10.4 GB, so they cannot be loaded together: with both loaded one falls to the CPU (3 tokens/s). The pipeline unloads one before using the other; a swap takes 5–10 s. Every role on the same model must use the same `num_ctx`, or Ollama reloads it. |
 | Driver issue | NVIDIA driver **535**. This Ollama's CUDA backend needs **550+**, so it runs on **Vulkan**: still the GPU, somewhat slower. Upgrading the driver (sudo + reboot) would enable CUDA. |
-| Throughput | ~48 tokens/s generation. A game turn takes ~4–10 s (3+ sequential LLM calls). |
+| Throughput | mistral-nemo ~39 tokens/s, qwen3:14b ~30 tokens/s (most of them thoughts). Game turns on mistral-nemo are not measured yet. |
 | Why not Docker | Containers can't reach the GPU without the NVIDIA Container Toolkit (needs sudo). |
 | Disk | ~12 GB free. `~/.local/ollama/lib/ollama/cuda_v13` (1.1 GB) is unusable with driver 535 and can be deleted. |
 
@@ -193,21 +193,28 @@ Code only ever calls `get_llm(profile).generate(...)`, `.stream(...)` or
   - `anthropic`: official SDK.
   - `openai`: any OpenAI-compatible API (OpenAI, OpenRouter, Groq...).
   - `vllm`: own server; switching to it later is a config change.
-  - `ollama`: default `localhost:11434/v1`.
+  - `ollama`: Ollama's native API (`/api/chat`, default `localhost:11434`), because the
+    OpenAI-compatible endpoint cannot set the context, thinking or keep-alive and reports
+    no load time or speed. Adds `ensure_ready()` (missing model: error with the
+    `ollama pull` command), `load()`, `unload()` and timings on every response.
   - `fake`: tests and offline play.
 - **Config** (`config.py`, pydantic-settings, env prefix `DETECTIVIA_`, nested `__`):
   - `DETECTIVIA_LLM__*` sets the default config.
   - `DETECTIVIA_LLM_PROFILES` (JSON) holds partial per-role overrides merged on the default.
     Roles: `npc`, `classifier`, `judge`, `case_generator`, `case_checker`.
-- **Current `.env`:** provider `ollama`, model `qwen3:8b`, thinking off, timeout 120 s.
+- **Current `.env`:** provider `ollama`, model `mistral-nemo`, `num_ctx` 8192, timeout 180 s.
+  - **case_generator:** temperature 0.75 (each stage adds its own offset), timeout 240 s.
+  - **case_checker:** model `qwen3:14b`, thinking off (set to false: qwen3 thinks when
+    it is left unset), temperature 0.2, timeout 600 s.
   - **npc:** temperature 0.8, top_p 0.9.
   - **classifier, judge:** temperature 0.
-- **Thinking off for qwen3:** `reasoning_effort="none"` on Ollama; with vLLM,
-  `chat_template_kwargs.enable_thinking=false`. Measured 0.3 s vs 9 s per call. Ollama's
-  OpenAI endpoint **ignores** `think: false`. Leftover `<think>` blocks are stripped.
-- **No presence_penalty** for qwen3. It pushed Rosa into Spanish (Qwen's docs warn about
-  language mixing). The setting is still supported in config.
-- **Structured output:** sent as `response_format` json_schema (OpenAI-compatible) or
+- **Thinking:** set per profile (`thinking`, `thinking_tokens`); sent as `think` to Ollama
+  and as `chat_template_kwargs.enable_thinking` to vLLM. Off everywhere since 2026-11-14:
+  per turn it is too slow (9 s per call against 0.3 s on qwen3:8b), and for the checker it
+  cost three times the time for 2 of 42 more planted errors caught (§7b.4). Leftover `<think>` blocks are stripped.
+- **No presence_penalty.** On qwen3 it pushed Rosa into Spanish; not retried on
+  mistral-nemo. The setting is still supported in config.
+- **Structured output:** sent as `format` (Ollama), `response_format` json_schema (OpenAI-compatible) or
   `output_config.format` (Anthropic, via `anthropic.transform_schema`). The result is
   always re-validated with Pydantic, after stripping code fences.
 - **Anthropic specifics:**
@@ -345,26 +352,44 @@ and append the `InterrogationTurn`.
 
 Lives in `workers/src/detectivia_workers/casegen/` (its own README has the commands). It
 generates cases with the local model, checks them, and tunes their difficulty from play.
-CLI: `uv run detectivia-casegen generate | play | status | check`. arq job: `generate_case`.
+CLI: `uv run detectivia-casegen generate | play | status | check | bench | eval-checker`. arq job: `generate_case`.
 
 ### 7b.1 Pipeline
 
 ```
-knobs -> blueprint -> premise -> cast -> truth -> timeline -> clues -> knowledge x character
-      -> assemble (Case validation) -> lint + playtest bot -> checker LLM -> repair -> store
+knobs -> blueprint -> premise -> schedule -> cast -> truth -> timeline -> clues
+      -> knowledge x character -> assemble (Case validation) -> lint + playtest bot
+      -> code checks on the texts -> checker LLM -> repair -> store
 ```
 
 | Step | Who | What |
 |---|---|---|
 | Blueprint (`blueprint.py`) | code | The whole structure: number of suspects and witnesses, the killer, one required clue each for motive / means / opportunity (searchable, or held by a character), every reveal condition, red herrings (misleading clue + debunking clue + the target's secret), the killer's motive secret and confession. Uses slot ids. |
-| Stages (`stages.py`) | generator LLM | The fiction for each slot, in small structured calls. Each output is validated in code; problems are fed back and the model retries (3 attempts). |
+| Schedule (`schedule.py`) | code | Built once the premise has named the places. A few fixed moments, each with a time, a place and the people present: a public gathering; the scene each testimony describes (killer and victim overheard for the motive, the killer preparing the means, the killer going in to the victim), witnessed by the character who holds that testimony; the murder, in the place where the body is found; where each red-herring suspect really was, alone; where everyone else was. From it: every timeline event, every alibi (and who corroborates it), the place of each false alibi, and the room where each searchable clue is found (`clue_places`: the means and opportunity clues at the scene, the clue that clears a suspect where that suspect really was, a misleading clue anywhere but there, the rest spread over other rooms and never where the killer claims to have been). Times are counted back from the discovery in fixed steps. |
+| Stages (`stages.py`) | generator LLM | The fiction, in small structured calls: the story behind the schedule, one sentence per moment, the evidence, and each character's statements (given their own row of the schedule). Each output is validated in code; problems are fed back and the model retries (3 attempts). The model does not choose a clue's room. What code can put right it does, instead of spending an attempt: a clock time outside the schedule is moved to the nearest schedule time, a testimony gets the time of the moment it describes, an over-long clue name is cut. If, on the last attempt, a statement or a searchable clue still has a sentence that puts people in a room at a time when they were elsewhere, code leaves that sentence out, or only takes its clock time out when too little would remain. What it cannot put right is retried and, being a heuristic, accepted on the last attempt (`Soft`): a room named for a moment when the people in the sentence were in another room, someone placed beside the speaker when the schedule has them elsewhere, an event that says its own witness saw nothing. |
 | Assemble (`draft.py`) | code | Ids from the invented names, slot references substituted, topics normalised, personality baselines and tactic susceptibility derived from the blueprint. Then strict `Case` validation. |
-| Lint + playtest (`checker.py`, `playtest.py`) | code | Generator rules (suspect cap, killer's alibi false, evidence nameable by the player). A scripted detective plays the case through the real `GameSession` and must obtain every reachable clue; its turn count is the case's *par*. |
-| Checker (`checker.py`) | checker LLM | One verdict per text in four checks: spoilers in public text, each key clue proves its aspect, timeline agrees with the story, each character's statements agree with both. |
-| Repair (`pipeline.py`) | both | Each major finding goes back to the stage that wrote that text; re-assemble and re-review, 2 rounds. Major findings left = rejected. |
+| Lint + playtest (`checker.py`, `playtest.py`) | code | Generator rules (suspect cap, killer's alibi false, evidence nameable by the player, nobody in two places at once). A scripted detective plays the case through the real `GameSession` and must obtain every reachable clue; its turn count is the case's *par*. |
+| Code checks on the texts (`checker.text_findings`) | code | On the assembled case: a clock time that is not a moment of the timeline (major in a generated case), a briefing that names the killer and not the other suspects (major), and rooms or companions that disagree with the timeline (minor: heuristics, reported but never the reason a case is lost). `check` runs them on any case file. |
+| Checker (`checker.py`) | checker LLM | One verdict per text in four checks: spoilers in public text, each key clue proves its aspect, timeline agrees with the story, each character's statements agree with both. A spoiler finding blocks the case only if the quoted words name the killer or the text is the killer's own description. A check the model cannot answer is a failure, not a pass. After a repair only the texts that changed are read again; findings on unchanged texts are carried over. |
+| Repair (`pipeline.py`) | both | Each major finding goes back to the stage that wrote that text; re-assemble and re-review, 2 rounds. No round starts after 10 minutes (`max_seconds`): the case is abandoned with "time limit". Major findings left = rejected. |
 
 Storage: accepted cases in `data/cases/generated/`, a report per case in
 `data/casegen/reports/`, rejected drafts in `data/casegen/rejected/` (git-ignored).
+
+**Benchmark (`bench.py`, `detectivia-casegen bench -n N --seed S`).** N single-attempt
+generations stored under `data/casegen/bench/<run>/` with a `summary.json`: acceptance
+rate and what the other cases were lost to (the stage that failed, or the check that
+rejected them). The same seed gives the same knobs and case seeds, so it compares two
+versions of the generator. Use it before and after any prompt or stage change.
+
+**Checker evaluation (`evalcheck.py`, `detectivia-casegen eval-checker <good cases>`).**
+Takes cases known to be good, plants one error at a time in a copy (nine kinds: a time
+off the timeline, the time of another moment, a wrong room, a wrong person, the killer
+named in the briefing, a secret told freely, an innocent confessing, an invented person, a
+missing clue) and records who catches it: validation, the code checks, or the checker
+model (asked only the check that covers that text). `--clean` also reviews the untouched
+cases and counts objections, which are false alarms. Results in `data/casegen/eval/`.
+Use it before and after any change to the checker's prompts or model settings.
 
 ### 7b.2 Difficulty knobs and learning (`difficulty.py`)
 
@@ -395,26 +420,46 @@ separate lever and nothing emits them yet.
 |---|---|---|
 | Reviewer returned "no problems" for a case with four planted errors (found 1) | Asked to "list problems", an 8B model returns an empty list | One verdict per text (`ok: true/false`) for every text under review: 4 of 4 found |
 | Reviewer flagged "a quarter past eleven" against 23:15 as a contradiction | 12-hour speech vs 24-hour timeline | Timeline shown in both forms, plus an explicit note in the prompt |
-| Timeline stage failed 3 times | The model listed the victim (who has no id) and full names as participants | Names are resolved to ids in code; the victim becomes `involves_victim` |
+| Timeline stage failed 3 times | The model listed the victim (who has no id) and full names as participants | First resolved in code; since the schedule, participants are set by code |
 | Stage failed on `alibi_actual` three times | Fields with a default are optional in the JSON schema, and the model skips optional fields | Every field the stage needs is required (may be empty) |
 | Big Five values of 7 or 70 | Scale drift | Normalised to [0, 1] in code |
-| Event times like "22:45", or dated after a post-midnight discovery | Model ignores the ISO format / the date change | Clock-only times are read on the discovery date; evening events move to the day before |
+| Event times like "22:45", or dated after a post-midnight discovery | Model ignores the ISO format / the date change | First read leniently in code; since the schedule, event times are computed by code |
 | A 1970s-kitchen case dated 1926 | The prompt's example date was copied | The prompt gives the format, not an example |
 | Clue says 22:45, timeline says 22:15 | Truth summary had no clock times, so each stage invented its own | Truth must contain clock times; later stages are told to copy them; a finding on a testimony also regenerates its clue |
+| A witness's alibi puts her in the dining car while her testimony has her watching the observation car; a monk recalls a talk with someone the timeline has elsewhere. Two repair rounds reproduced both | Times, places and who was present were the model's to invent, separately in each call | They are now code's (`schedule.py`); the model writes what happens, and code checks the clock times it mentions |
 
-### 7b.4 Measured on qwen3:8b (RTX 3060)
+### 7b.4 Measured (RTX 3060)
 
-Small sample: 6 single-attempt runs at levels 3–4 on 2026-11-13, after the fixes above.
+Three versions, 12 single-attempt cases each on the same orders
+(`bench -n 12 --random-knobs --seed 1`). Full analysis in `comparisson.md`.
 
-| Outcome | Runs | Notes |
-|---|---|---|
-| Accepted | 2 | 182 s and 194 s, 25 LLM calls each, 2 repairs each. In `data/cases/generated/`. |
-| Rejected by the checker | 2 | ~290 s, 35–41 calls. A statement still contradicted the timeline after 2 repair rounds. |
-| Stage failed | 2 | Post-midnight timeline dates; an invented red herring when none was asked for. Both causes fixed afterwards, not re-measured. |
+| | Original | Schedule | New models |
+|---|---|---|---|
+| Writer / checker | qwen3:8b / qwen3:8b | qwen3:8b / qwen3:8b | mistral-nemo / qwen3:14b thinking |
+| Accepted | 7 (58%) | 10 (83%) | 6 (50%) |
+| Rejected / failed | 5 / 0 | 1 / 1 | 3 / 3 |
+| Seconds per case | 285 | 195 | 670 |
 
-So about one attempt in three produced an accepted case, before the last two fixes. The
-checker (same 8B model) gave 0 major findings on the reference case and found 4 of 4 errors
-planted in a copy of it.
+- The schedule is a clear gain. The new models are not, so far, and are 3.4× slower;
+  66% of the time is the checker generating, under 2% is swapping models.
+- mistral-nemo failed the clues stage 3 times (clock times and a room outside the plan);
+  2 of its 3 rejections were real room mix-ups that code could check.
+- qwen3:14b, given the 10 cases the schedule version accepted, reports a serious problem
+  in 4: two debatable, two false alarms. It is stricter and also pickier; its error and
+  false-alarm rates are not measured yet.
+- After code took over clue rooms, time corrections and room checks, and the checker
+  re-reads only changed texts (2026-11-14): the first 6 of the same orders gave 6 of 6
+  accepted at the first review, 259 s per case (163 s writing, about 95 s reviewing),
+  with the checker's thinking off for that run. On those orders the earlier versions gave
+  3, 5 and 2 of 6. Two of the 6 still carry a small real flaw that only the room check in
+  code noticed.
+- Checker measured with 42 planted errors in 5 good cases (`eval-checker`): code alone
+  catches 22; code plus qwen3:14b catches 38 with thinking off (12 s per check, 67 s per
+  clean case) and 40 with thinking on (30 s per check, 3 to 7 minutes per case). No
+  serious false alarm on the 5 clean cases with either. Weakest kind: an invented person
+  (2 to 4 of 5). Two runs of the same setting differ by 1 or 2.
+- On the reference case qwen3:14b gave 0 findings, and found 4 of 4 errors planted in a
+  copy (about 220 s per check; qwen3:8b took about 30 s with the same result).
 
 
 ## 8. NPC variety and coherence
@@ -440,7 +485,7 @@ Goal: NPCs shouldn't repeat themselves, but should stay true to their personalit
   dropped from **0.65** to about **0.5–0.6**, with every reply keeping the same alibi facts
   in his own slang.
 
-## 9. Tests (`packages/core/tests`, 107; `workers/tests`, 32)
+## 9. Tests (`packages/core/tests`, 111; `backend/tests`, 1; `workers/tests`, 60)
 
 | File | Covers |
 |---|---|
@@ -450,6 +495,8 @@ Goal: NPCs shouldn't repeat themselves, but should stay true to their personalit
 | `test_session.py` | Full pipeline with fakes, evidence presentation, leak, missing-reveal and quote logic, accusation scoring. Also a **solvability bot** that plays the case through the real engine and must obtain every clue the validator says is reachable. |
 | `test_variety.py` | Repetition detector, delivery choice, mood mapping, cast list, invented-fact filter, language guard, sampling params |
 | `workers/tests/test_casegen.py` | Whole generator pipeline with a scripted LLM: every difficulty level and 40 random knob settings give a valid case the bot can solve; suspect cap; stage retry with fed-back problems; checker quote verification, targeted repair, rejection, fail-open; storage |
+| `workers/tests/test_schedule.py` | Schedule invariants over 200 random knob settings (witnesses are where their scene is, only the killer at the scene, false leads alone, everyone accounted for at the murder); clock-time reading; the misplaced-person check; a time off the schedule is sent back; generated cases follow the schedule; benchmark summary |
+| `workers/tests/test_checks.py` | What code decides and corrects in the texts (clue rooms, clock times put right, rooms and denied witnesses sent back), the code checks on a finished case, re-reviewing only changed texts, the time limit, and the planted-error harness |
 | `workers/tests/test_difficulty.py` | Performance signal, update direction, bounds, convergence to the target and learning which knobs matter for simulated players |
 
 Test helpers: `FakeProvider` (queued replies or a default), and `FairJudge` (a fake judge
@@ -483,9 +530,9 @@ every bug in §10 passed the fake-LLM tests.
 | Static solvability fixpoint at load time | Catches unsolvable generated cases before play | Relying only on a checker LLM |
 | Temporary shutdowns | A permanent refusal could make a case unsolvable | Permanent "lawyer up" |
 | Provider abstraction from day one | Moving to our own vLLM model is a config change | Direct SDK calls |
-| Local qwen3:8b on Ollama | Free, local, fits 12 GB with 16k context | 14b (VRAM and disk too tight) |
+| mistral-nemo for play and case writing, qwen3:14b for checking, one loaded at a time | A checker from another family catches what the writer's own model approves; both free and local | One model for both roles (qwen3:8b until 2026-11-13); any fallback to a single model |
 | Native Ollama, not Docker | No GPU in Docker without sudo-installed toolkit | Ollama container |
-| qwen3 thinking off | ~10× faster | Thinking on for the judge (too slow per turn) |
+| No thinking, not even for the case checker (2026-11-14) | Measured with planted errors: 38 of 42 caught without it, 40 with it, at a third of the time; a second read of 6 accepted cases with thinking found nothing new | Thinking on for the checker (used on 2026-11-13); thinking on for the judge |
 | Withheld facts never in the voice prompt | Can't leak what it doesn't know | Telling it secrets and asking it not to say them |
 | Judge claims need verified quotes | Small judges hallucinate verdicts | Trusting the judge's ids |
 | Fail open if the judge errors | A broken judge shouldn't block every reply | Fail closed |
@@ -494,16 +541,19 @@ every bug in §10 passed the fake-LLM tests.
 | Code guards (language, repetition) before the judge | Cheap and deterministic | More LLM checks |
 | Classifier and judge at temperature 0 | Consistent judgments | Model default 0.6 |
 | Case structure built by code, fiction by the LLM | An 8B model can't write a valid 500-line case; code makes every case solvable and makes difficulty exact | One LLM call writing the whole case JSON |
-| Case generator on local qwen3:8b | No paid APIs for now | A stronger API model as generator |
+| Case generator on local models | No paid APIs for now | A stronger API model as generator |
+| Times, places and presence fixed by a code-built schedule; the LLM writes what happens | Both rejected cases in the first sample were whereabouts contradictions the model re-created on every repair | Asking the model to keep its own timeline consistent; more repair rounds |
 | Checker gives a verdict per text, with verified quotes | Small reviewers default to "no problems" and hallucinate findings | An open "list the problems" review |
 | Difficulty as 7 learned knobs, only the suspect cap (5) fixed | Difficulty should follow the player, not be hand-set | Fixed difficulty tiers |
 | Tiny online learner (linear player model) for the knobs | A handful of plays per player; must adapt fast and be inspectable | Deep RL (far too little data) |
 
 ## 12. Known issues and limitations
 
-- **Latency:** ~4–10 s per turn (classifier, voice, judge in sequence, plus retries). CUDA
+- **Play is untested on mistral-nemo:** the character, classifier and judge prompts and
+  the figures in this section were tuned and measured on qwen3:8b. Re-check them in play.
+- **Latency:** ~4–10 s per turn on qwen3:8b (classifier, voice, judge in sequence, plus retries). CUDA
   (driver ≥ 550) would help, as would trimming prompts or a smaller classifier model.
-- **Judge is an 8B model:** it still misses some subtle cases. For example, Hale's "I never
+- **Judge is a small model:** it still misses some subtle cases. For example, Hale's "I never
   meant to kill him" one turn before he confesses, and small invented details such as
   Thomas "told Rosa I was going to sleep". Only specific names and times are enforced.
 - **Classifier:** occasionally misses a tactic (one flattery line in eight), and topics can
@@ -515,8 +565,17 @@ every bug in §10 passed the fake-LLM tests.
   127.0.0.1 and this is untested (see `.env.example`).
 - The backend doesn't expose the game; the frontend only lists cases (and `/cases` does not
   list `data/cases/generated/` yet).
-- **Case generator yield:** see §7b.4; the CLI retries with a new seed (`--tries`, default 3).
-- **Generated cases are consistent, not clever:** the 8B checker catches plain contradictions
+- **Case generator yield and time:** 6 of 6 accepted at about 4 minutes per case with the
+  checker's thinking off, the configured setting, on a small sample (§7b.4,
+  `comparisson.md`). The CLI retries with a new
+  seed (`--tries`, default 3). About a third of accepted cases still carry a small
+  inconsistency of place.
+- **What the checker misses:** measured in §7b.4. It is weak on invented people, and it
+  did not notice a character telling what they could not have seen, with or without
+  thinking. Code removes such sentences from statements and clues only when it can tell
+  from a clock time and a room; the rest depends on the writer's instructions. These
+  last changes are not yet tried on the real models.
+- **Generated cases are consistent, not clever:** the checker catches plain contradictions
   (wrong person, time, place, spoilers), not plot holes such as a body found in a different
   room from the murder with nobody moving it. Read a case before giving it to other players.
 - **The difficulty learner is tested only in simulation**; its step sizes (§7b.2) have not
@@ -548,10 +607,13 @@ every bug in §10 passed the fake-LLM tests.
 ```bash
 ./infra/ollama/serve.sh                       # start the local LLM (keep running)
 uv run detectivia-play --debug                # play with the engine trace
-uv run detectivia-casegen generate            # write a new case at the learned difficulty (3-6 min)
+uv run detectivia-casegen generate            # write a new case at the learned difficulty (4-10 min)
+uv run detectivia-casegen bench -n 12 --random-knobs --seed 1 --name X   # acceptance rate
+uv run detectivia-casegen eval-checker DIR --clean --name X   # what the checker catches and its false alarms
 uv run detectivia-casegen play                # play the next generated case; tunes the difficulty
+uv run detectivia-casegen play --pick         # choose a case from a list (or: play <part of the title>)
 uv run detectivia-casegen status              # learned knobs and play history
-uv run pytest                                 # 139 tests, ~3 s, no LLM needed
+uv run pytest                                 # 172 tests, ~4 s, no LLM needed
 uv run ruff check . && uv run mypy packages/core/src backend/src workers/src
 uv run python -m detectivia_core.schemas frontend/src/generated/schemas   # export schemas
 docker compose up --build                     # full stack (backend/worker/frontend/redis/postgres)
@@ -572,4 +634,5 @@ ollama ps                                     # confirm the model is on the GPU
 | Models and sampling per role | `.env` |
 | Difficulty knobs, suspect cap, learner step sizes | `workers/.../casegen/difficulty.py` |
 | Case structure per knob | `workers/.../casegen/blueprint.py` |
+| Who is where and when; clock-time checks | `workers/.../casegen/schedule.py` |
 | Generator and checker prompts | `workers/.../casegen/stages.py`, `checker.py` |

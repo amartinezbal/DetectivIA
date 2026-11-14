@@ -1,15 +1,21 @@
+import json
+
+import httpx
 import pytest
 from pydantic import BaseModel
 
 from detectivia_core.llm import (
     LLMConfig,
+    LLMConnectionError,
     LLMOutputError,
+    LLMProviderError,
     LLMSettings,
     Message,
     create_llm,
 )
 from detectivia_core.llm.providers.anthropic import AnthropicProvider
 from detectivia_core.llm.providers.fake import FakeProvider
+from detectivia_core.llm.providers.ollama import OllamaProvider
 from detectivia_core.llm.providers.openai_compat import OpenAICompatibleProvider
 
 
@@ -86,3 +92,90 @@ async def test_fake_provider_stream_echo() -> None:
     llm = create_llm(LLMConfig(provider="fake", model="test"))
     chunks = [c async for c in llm.stream("hello there")]
     assert "".join(chunks) == "[fake:test] hello there"
+
+
+# --- Ollama (native API) ------------------------------------------------------------------
+
+
+def ollama(handler, **config):  # type: ignore[no-untyped-def]
+    cfg = LLMConfig(provider="ollama", model="mistral-nemo", max_retries=0, **config)
+    return OllamaProvider(cfg, transport=httpx.MockTransport(handler))
+
+
+def chat_reply(**extra):  # type: ignore[no-untyped-def]
+    body = {
+        "model": "mistral-nemo",
+        "message": {"role": "assistant", "content": "Good evening."},
+        "done_reason": "stop",
+        "prompt_eval_count": 120,
+        "eval_count": 30,
+        "load_duration": 4_000_000_000,
+        "eval_duration": 1_500_000_000,
+        "total_duration": 6_000_000_000,
+    }
+    return httpx.Response(200, json=body | extra)
+
+
+async def test_ollama_is_its_own_provider_and_sends_its_options() -> None:
+    assert isinstance(create_llm(LLMConfig(provider="ollama", model="m")), OllamaProvider)
+    seen: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(request.content))
+        return chat_reply()
+
+    llm = ollama(handler, num_ctx=8192, keep_alive="10m", thinking=True, thinking_tokens=1000)
+    reply = await llm.generate(
+        "hi", system="be Rosa", max_tokens=200, json_schema={"type": "object"}
+    )
+    sent = seen[0]
+    assert sent["messages"][0] == {"role": "system", "content": "be Rosa"}
+    assert sent["options"] == {"num_predict": 1200, "num_ctx": 8192}
+    assert (sent["think"], sent["keep_alive"], sent["format"]) == (True, "10m", {"type": "object"})
+    assert sent["stream"] is False
+    assert reply.text == "Good evening." and reply.usage.output_tokens == 30
+    assert reply.timings is not None and reply.timings.load_s == 4.0
+    assert reply.tokens_per_second == 20.0 and not reply.prompt_truncated
+
+
+async def test_ollama_names_the_pull_command_for_a_missing_model() -> None:
+    llm = ollama(lambda _: httpx.Response(404, json={"error": "model 'mistral-nemo' not found"}))
+    with pytest.raises(LLMProviderError, match="ollama pull mistral-nemo"):
+        await llm.generate("hi")
+
+    tags = {"models": [{"name": "qwen3:14b"}]}
+    with pytest.raises(LLMProviderError, match="ollama pull mistral-nemo"):
+        await ollama(lambda _: httpx.Response(200, json=tags)).ensure_ready()
+    tags = {"models": [{"name": "mistral-nemo:latest"}]}
+    await ollama(lambda _: httpx.Response(200, json=tags)).ensure_ready()
+
+
+async def test_ollama_reports_a_prompt_that_did_not_fit(caplog: pytest.LogCaptureFixture) -> None:
+    llm = ollama(lambda _: chat_reply(prompt_eval_count=3900), num_ctx=4096)
+    reply = await llm.generate("word " * 4000, max_tokens=300)
+    assert reply.prompt_truncated
+    assert "num_ctx" in caplog.text
+
+
+async def test_ollama_stops_sending_think_to_a_model_that_cannot() -> None:
+    seen: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        seen.append(body)
+        if "think" in body:
+            return httpx.Response(400, json={"error": '"mistral-nemo" does not support thinking'})
+        return chat_reply()
+
+    llm = ollama(handler, thinking=False)
+    assert (await llm.generate("hi")).text == "Good evening."
+    await llm.generate("again")
+    assert ["think" in body for body in seen] == [True, False, False]
+
+
+async def test_ollama_unreachable_is_a_connection_error() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused")
+
+    with pytest.raises(LLMConnectionError, match="cannot reach Ollama"):
+        await ollama(handler).generate("hi")

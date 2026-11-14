@@ -13,6 +13,8 @@ from detectivia_core.llm.providers.fake import FakeProvider
 
 NAMES = ["Alma Reyes", "Bruno Keller", "Clara Whit", "Dario Stone", "Edith Marsh", "Felix Ohara", "Greta Lindqvist"]  # fmt: skip
 LOCATIONS = ["study", "kitchen", "garden", "cellar", "hall"]
+# In the prompt of a stage that is run again after the checker objected.
+REVIEWED = "A reviewer found these problems"
 
 
 class ScriptedLLM(FakeProvider):
@@ -77,60 +79,62 @@ class ScriptedLLM(FakeProvider):
 
     def _TruthOut(self, text: str) -> dict[str, Any]:
         killer = re.search(r"The killer is (.+?), acting alone", text).group(1)  # type: ignore[union-attr]
+        murder = re.search(r"\[murder\] (\d\d:\d\d)", text).group(1)  # type: ignore[union-attr]
         return {
             "motive": f"{killer} owed the victim money and was about to be exposed.",
             "means": f"{killer} struck the victim with a heavy bottle in the cellar.",
-            "opportunity": f"{killer} was alone with the victim in the cellar at 22:30.",
-            "summary": f"At 21:00 they argued. At 22:30 {killer} followed the victim to the cellar and struck him.",
+            "opportunity": f"{killer} was alone with the victim in the cellar at {murder}.",
+            "summary": f"They argued over dinner. At {murder} {killer} followed the victim to the cellar and struck him.",
             "red_herrings": [
                 {
                     "slot": slot,
                     "description": "They argued with the victim that afternoon.",
-                    "explanation": "They were in the garden on the phone from 22:00 to 23:00.",
+                    "explanation": f"They were alone on the phone at {murder}.",
                 }
                 for slot in re.findall(r"^- (h\d+): ", text, re.M)
             ],
         }
 
-    def _TimelineOut(self, text: str) -> dict[str, Any]:
-        ids = re.search(r"Use only these ids: (.+?)\. The victim", text).group(1).split(", ")  # type: ignore[union-attr]
-        killer = re.search(r"the murder itself, with (\S+) as participant", text).group(1)  # type: ignore[union-attr]
-        others = [i for i in ids if i != killer]
+    def _BeatsOut(self, text: str) -> dict[str, Any]:
+        keys = re.findall(r"^- \[(\w+)\] ", text, re.M)
         return {
             "events": [
-                {"time": "2024-05-04T19:00:00", "location": "hall", "description": "Everyone has dinner.", "participants": ids, "involves_victim": True, "is_public": True},
-                {"time": "2024-05-04T21:00:00", "location": "study", "description": "The victim argues about money.", "participants": [killer], "witnesses": others, "involves_victim": True},
-                {"time": "2024-05-04T22:00:00", "location": "garden", "description": "Some step outside.", "participants": others},
-                {"time": "2024-05-04T22:30:00", "location": "cellar", "description": "The victim is struck in the cellar.", "participants": [killer], "witnesses": others[:1], "involves_victim": True},
+                {"key": key, "description": f"What happens in the {key} moment of the evening."}
+                for key in dict.fromkeys(keys)
             ]
-        }  # fmt: skip
+        }
 
     def _CluesOut(self, text: str) -> dict[str, Any]:
         section = text.split("Write the evidence.")[1]
         slots = list(dict.fromkeys(re.findall(r"^- ([a-z]\w*): ", section, re.M)))
+        # A testimony is about one moment of the plan, whose time and place it repeats.
+        again = " Told again." if REVIEWED in text else ""
+        seen = dict(re.findall(r"^- (\w+): TESTIMONY\. .+? at (\d\d:\d\d in \w+)", section, re.M))
         return {
             "clues": [
                 {
                     "slot": slot,
                     "name": f"Marked {slot.replace('_', ' ')} token",
-                    "description": f"An item for {slot} that shows what happened at 22:30 in the cellar.",
+                    "description": f"An account of what was seen at {seen[slot]} that evening.{again}"
+                    if slot in seen
+                    else f"An item for {slot} that shows what happened that evening.{again}",
                     "kind": "physical",
-                    "location": LOCATIONS[n % len(LOCATIONS)],
                 }
-                for n, slot in enumerate(slots)
+                for slot in slots
             ]
         }
 
     def _KnowledgeOut(self, text: str) -> dict[str, Any]:
         section = text.split("items: one entry per slot")[1]
         slots = re.findall(r"^- ([sw]\d+_\w+) \(", section, re.M)
+        again = " As I said." if REVIEWED in text else ""
         return {
             "alibi_claimed": "I was in my room reading all evening.",
-            "alibi_actual": "I was somewhere else entirely, in the cellar or the garden.",
+            "alibi_actual": "I was somewhere else entirely, not where I said.",
             "items": [
                 {
                     "slot": slot,
-                    "content": f"I can tell you about the {slot.split('_')[-1]} business that evening.",
+                    "content": f"I can tell you about the {slot.split('_')[-1]} business that evening.{again}",
                     "topics": ["evening", slot.split("_")[-1], "cellar"],
                     "why_hidden": "It looks bad.",
                     "cover_story": "Nothing happened, I assure you.",

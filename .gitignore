@@ -31,6 +31,8 @@ data/
 # Case generator: per-player learned difficulty and rejected drafts (local state)
 data/casegen/difficulty_state.json
 data/casegen/rejected/
+data/casegen/bench/
+data/casegen/eval/
 
 # IDE / OS
 .idea/

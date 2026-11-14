@@ -21,12 +21,12 @@ from detectivia_workers.casegen import (
     resolve,
     save,
 )
+from detectivia_workers.casegen.bench import reason
 from detectivia_workers.casegen.blueprint import build_blueprint
 from detectivia_workers.casegen.checker import quote_in
 from detectivia_workers.casegen.difficulty import KNOB_NAMES
 from detectivia_workers.casegen.draft import (
     clean_topics,
-    coerce_time,
     person_slug,
     slug,
     unique_ids,
@@ -106,36 +106,24 @@ async def test_harder_cases_take_the_bot_longer() -> None:
     assert hard.report.par_turns > easy.report.par_turns
 
 
-async def test_body_found_after_midnight_puts_evening_events_on_the_day_before() -> None:
+async def test_body_found_after_midnight_puts_the_evening_on_the_day_before() -> None:
     llm = ScriptedLLM()
     llm.overrides["PremiseOut"] = [
-        json.dumps(llm._PremiseOut("") | {"found_time": "2024-05-05T02:15:00"})
+        json.dumps(llm._PremiseOut("") | {"found_time": "2024-05-05T00:40:00"})
     ]
-    everyone = ["alma_reyes", "bruno_keller", "clara_whit"]
-    # The model dates the evening on the day of the discovery, i.e. after it.
-    llm.overrides["TimelineOut"] = [
-        json.dumps(
-            {
-                "events": [
-                    {"time": f"2024-05-05T{hour}:00:00", "location": "hall", "description": "Something happens.", "participants": everyone, "involves_victim": True}
-                    for hour in (19, 21, 22, 23)
-                ]
-            }
-        )
-    ]  # fmt: skip
-    result = await CaseGenerator(llm, None).generate(CaseSpec(knobs=all_knobs(0.0)))
+    result = await CaseGenerator(llm, None).generate(CaseSpec(knobs=all_knobs(1.0)))
     assert result.accepted, result.report.errors
     assert result.case is not None
-    assert result.report.llm_retries == 0
-    assert [e.time.day for e in result.case.timeline] == [4, 4, 4, 4, 5]
+    times = [e.time for e in result.case.timeline]
+    assert times == sorted(times) and times[-1] == datetime(2024, 5, 5, 0, 40)
+    assert times[0].day == 4
 
 
 async def test_false_leads_the_model_invents_are_dropped() -> None:
     llm = ScriptedLLM()
-    truth = llm._TruthOut("The killer is Bruno Keller, acting alone")
-    truth["red_herrings"] = [{"slot": "h7", "description": "Invented.", "explanation": "None."}]
-    truth["summary"] += " Alma Reyes, Bruno Keller and Clara Whit were all there."
-    llm.overrides["TruthOut"] = [json.dumps(truth)]
+    scripted = llm._TruthOut
+    invented = [{"slot": "h7", "description": "Invented.", "explanation": "None."}]
+    llm._TruthOut = lambda text: scripted(text) | {"red_herrings": invented}  # type: ignore[method-assign]
     result = await CaseGenerator(llm, None).generate(CaseSpec(knobs=all_knobs(0.0), seed=3))
     assert result.report.llm_retries == 0
     assert result.case is not None and result.case.red_herrings == []
@@ -186,14 +174,24 @@ def verdict(target: str, quote: str = "", severity: str = "major") -> str:
     )
 
 
+STATEMENTS = "truthfully tells the detective"
+
+
+async def killer_description() -> tuple[str, str]:
+    """(target, name) of the killer's public description in the default scripted case."""
+    first, _ = await generate(Knobs())
+    assert first.case is not None
+    return f"public:{first.case.killer.id}", first.case.killer.name
+
+
 async def test_verified_finding_triggers_a_targeted_rewrite() -> None:
     first, _ = await generate(Knobs())
     assert first.case is not None
-    character = next(c for c in first.case.characters if c.id != first.case.truth.killer_id)
-    item = character.knowledge[0]
+    character = first.case.characters[0]  # the first whose statements are reviewed
+    item = next(iter(character.items()))
     checker = ScriptedLLM()
-    # The spoiler check flags that item, quoting words that are really in it.
-    checker.overrides[SPOILERS] = [verdict(f"item:{character.id}/{item.id}", item.content[:25])]
+    # The statements check flags that item, quoting words that are really in it.
+    checker.overrides[STATEMENTS] = [verdict(f"item:{character.id}/{item.id}", item.content[:25])]
 
     result, llm = await generate(Knobs(), checker=checker)
     assert result.accepted
@@ -203,31 +201,42 @@ async def test_verified_finding_triggers_a_targeted_rewrite() -> None:
 
 
 async def test_finding_without_a_real_quote_is_ignored() -> None:
+    target, _ = await killer_description()
     checker = ScriptedLLM()
-    checker.overrides[SPOILERS] = [verdict("synopsis", "words that are nowhere in the text")]
+    checker.overrides[SPOILERS] = [verdict(target, "words that are nowhere in the text")]
     result, _ = await generate(Knobs(), checker=checker)
     assert result.accepted and not result.report.repairs and not result.report.findings
 
 
 async def test_spoiler_is_rewritten() -> None:
+    target, name = await killer_description()
+    checker = ScriptedLLM()
+    checker.overrides[SPOILERS] = [verdict(target, "Quiet and watchful")]
+    result, _ = await generate(Knobs(), checker=checker)
+    assert result.accepted and result.report.repairs == [f"public description of {name}"]
+    assert result.case is not None
+    assert result.case.killer.public_description == "A rewritten, neutral description of the scene."
+
+
+async def test_spoiler_finding_that_does_not_point_at_the_killer_does_not_block() -> None:
     checker = ScriptedLLM()
     checker.overrides[SPOILERS] = [verdict("synopsis", "found dead in the cellar")]
     result, _ = await generate(Knobs(), checker=checker)
-    assert result.accepted and result.report.repairs == ["synopsis"]
-    assert result.case is not None
-    assert result.case.synopsis == "A rewritten, neutral description of the scene."
+    assert result.accepted and not result.report.repairs
+    assert [(f.target, f.severity) for f in result.report.findings] == [("synopsis", "minor")]
 
 
 async def test_problem_that_survives_the_repair_rounds_rejects_the_case() -> None:
+    target, name = await killer_description()
     checker = ScriptedLLM()
-    checker.overrides[SPOILERS] = [verdict("synopsis", "found dead in the cellar")] * 2
+    checker.overrides[SPOILERS] = [verdict(target, "quiet and watchful")] * 2
     llm = ScriptedLLM()
     # The rewrite keeps the offending words, so the second review flags it again.
-    llm.overrides["TextOut"] = [json.dumps({"text": "He was found dead in the cellar, again."})]
+    llm.overrides["TextOut"] = [json.dumps({"text": "Still quiet and watchful, as ever."})]
     result = await CaseGenerator(llm, checker, max_repair_rounds=1).generate(CaseSpec())
     assert result.report.status == "rejected" and result.case is not None
-    assert result.report.repairs == ["synopsis"]
-    assert [f.target for f in result.report.findings] == ["synopsis"]
+    assert result.report.repairs == [f"public description of {name}"]
+    assert [f.target for f in result.report.findings] == [target]
 
 
 async def test_minor_findings_do_not_block() -> None:
@@ -249,12 +258,15 @@ async def test_evidence_verdict_regenerates_the_clues() -> None:
     assert llm.stages.count("CluesOut") == 2
 
 
-async def test_broken_checker_fails_open() -> None:
+async def test_a_check_that_cannot_be_answered_is_not_a_pass() -> None:
     checker = ScriptedLLM()
-    checker.overrides["_Verdicts"] = ["garbage"] * 50
-    result, _ = await generate(Knobs(), checker=checker)
-    assert result.accepted
+    checker.overrides["_Verdicts"] = ["garbage"] * 200
+    result, llm = await generate(Knobs(), checker=checker)
+    assert result.report.status == "rejected" and not result.report.repairs
     assert "spoilers" in result.report.failed_checks
+    assert reason(result.report) == "checker could not answer"
+    # Nothing to repair, so neither the writer nor the checker is called again.
+    assert result.report.reviews == 1 and llm.stages.count("KnowledgeOut") == 4
 
 
 def test_quote_matching() -> None:
@@ -287,15 +299,6 @@ async def test_accepted_and_rejected_cases_are_stored_apart(tmp_path: Path) -> N
 
     result.report.status = "rejected"
     assert save(result, paths) == paths.rejected / f"{result.case.id}.json"
-
-
-def test_event_times_are_read_leniently() -> None:
-    ref = datetime(2023, 5, 18, 23, 0)
-    assert coerce_time("2023-05-18T22:45:00", ref) == datetime(2023, 5, 18, 22, 45)
-    assert coerce_time("22:45", ref) == datetime(2023, 5, 18, 22, 45)
-    assert coerce_time("10:45 PM", ref) == datetime(2023, 5, 18, 22, 45)
-    with pytest.raises(ValueError):
-        coerce_time("after dinner", ref)
 
 
 def test_ids_and_topics() -> None:

@@ -56,17 +56,19 @@ Full player guide: [instructions.md](instructions.md). How everything works and 
 Accusation scoring (`scoring.py`): correct killer 50, motive 20, method 20 (LLM-graded;
 partial gets half), key evidence cited 10.
 
-### Local LLM (Ollama + qwen3:8b)
+### Local LLM (Ollama: mistral-nemo + qwen3:14b)
 
 `infra/ollama/serve.sh` runs Ollama natively on the host GPU with a 16k context, flash
-attention, a q8 KV cache and the model kept loaded. One-time setup:
+attention, a q8 KV cache and one model loaded at a time. One-time setup:
 
 ```bash
-ollama pull qwen3:8b
+ollama pull mistral-nemo   # characters, classifier, judge, case writer (7.1 GB)
+ollama pull qwen3:14b      # case checker, thinking off (9.3 GB)
 ```
 
-qwen3's "thinking" mode is disabled (`DETECTIVIA_LLM__THINKING=false`); with it on, every
-call takes ~10x longer. With NVIDIA driver < 550, Ollama uses its Vulkan backend (still the
+The two models do not fit on a 12 GB GPU together, so the case generator unloads one before
+using the other (5-10 s per swap). If a configured model is missing, the commands stop with
+the `ollama pull` line to run. With NVIDIA driver < 550, Ollama uses its Vulkan backend (still the
 GPU, somewhat slower); driver 550+ enables CUDA.
 
 ## LLM providers

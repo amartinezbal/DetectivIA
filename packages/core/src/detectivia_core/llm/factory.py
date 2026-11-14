@@ -22,6 +22,12 @@ def _openai_compatible(config: LLMConfig) -> LLMProvider:
     return OpenAICompatibleProvider(config)
 
 
+def _ollama(config: LLMConfig) -> LLMProvider:
+    from .providers.ollama import OllamaProvider
+
+    return OllamaProvider(config)
+
+
 def _fake(config: LLMConfig) -> LLMProvider:
     from .providers.fake import FakeProvider
 
@@ -32,7 +38,7 @@ _REGISTRY: dict[str, ProviderFactory] = {
     "anthropic": _anthropic,
     "openai": _openai_compatible,
     "vllm": _openai_compatible,
-    "ollama": _openai_compatible,
+    "ollama": _ollama,
     "fake": _fake,
 }
 

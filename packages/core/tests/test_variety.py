@@ -18,7 +18,7 @@ from detectivia_core.engine.variety import (
 )
 from detectivia_core.engine.voice import NPCVoice, fallback_line
 from detectivia_core.llm import LLMConfig
-from detectivia_core.llm.providers.openai_compat import OpenAICompatibleProvider
+from detectivia_core.llm.providers.ollama import OllamaProvider
 from detectivia_core.models import Case, Emotion, NPCAction, NPCState, Tactic
 
 from .test_reveal_rules import ask
@@ -190,17 +190,21 @@ def test_fallback_lines_vary_and_avoid_recent(case: Case) -> None:
 
 
 def test_sampling_settings_are_sent() -> None:
-    p = OpenAICompatibleProvider(
+    p = OllamaProvider(
         LLMConfig(
             provider="ollama", model="qwen3:8b", temperature=0.8, top_p=0.9, presence_penalty=1.0
         )
     )
-    params = p._params("hi", None, None, None, None)
-    assert (params["temperature"], params["top_p"], params["presence_penalty"]) == (0.8, 0.9, 1.0)
-    bare = OpenAICompatibleProvider(LLMConfig(provider="ollama", model="qwen3:8b"))
+    options = p._payload("hi", None, None, None, None)["options"]
+    assert (options["temperature"], options["top_p"], options["presence_penalty"]) == (
+        0.8,
+        0.9,
+        1.0,
+    )
+    bare = OllamaProvider(LLMConfig(provider="ollama", model="qwen3:8b"))
     assert (
         not {"temperature", "top_p", "presence_penalty"}
-        & bare._params("hi", None, None, None, None).keys()
+        & bare._payload("hi", None, None, None, None)["options"].keys()
     )
 
 

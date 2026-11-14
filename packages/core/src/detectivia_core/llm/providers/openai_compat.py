@@ -1,4 +1,5 @@
-"""OpenAI and every OpenAI-compatible server: vLLM, OpenRouter, Groq, Together, Ollama...
+"""OpenAI and every OpenAI-compatible server: vLLM, OpenRouter, Groq, Together...
+(Ollama has its own provider, ``ollama.py``.)
 
 Pointing ``base_url`` at your own vLLM deployment is all it takes to swap in a
 self-hosted, fine-tuned model.
@@ -13,7 +14,7 @@ from typing import Any
 import openai
 
 from ..base import LLMProvider, Prompt, to_messages
-from ..config import DEFAULT_OLLAMA_BASE_URL, DEFAULT_VLLM_BASE_URL, LLMConfig
+from ..config import DEFAULT_VLLM_BASE_URL, LLMConfig
 from ..types import (
     LLMConnectionError,
     LLMProviderError,
@@ -43,9 +44,6 @@ class OpenAICompatibleProvider(LLMProvider):
         if config.provider == "vllm":
             base_url = base_url or DEFAULT_VLLM_BASE_URL
             api_key = api_key or "EMPTY"  # vLLM only checks it when started with --api-key
-        elif config.provider == "ollama":
-            base_url = base_url or DEFAULT_OLLAMA_BASE_URL
-            api_key = api_key or "ollama"  # required by the SDK, ignored by Ollama
         self._client = openai.AsyncOpenAI(
             api_key=api_key,
             base_url=base_url,
@@ -86,11 +84,8 @@ class OpenAICompatibleProvider(LLMProvider):
             params["presence_penalty"] = self.config.presence_penalty
         if stop:
             params["stop"] = stop
-        if self.config.thinking is False:
-            if self.config.provider == "ollama":
-                params["reasoning_effort"] = "none"
-            elif self.config.provider == "vllm":
-                params["extra_body"] = {"chat_template_kwargs": {"enable_thinking": False}}
+        if self.config.thinking is False and self.config.provider == "vllm":
+            params["extra_body"] = {"chat_template_kwargs": {"enable_thinking": False}}
         if json_schema is not None:
             # Not strict: OpenAI strict mode forbids optional fields/defaults. We validate
             # with Pydantic afterwards anyway; vLLM uses this for guided decoding.

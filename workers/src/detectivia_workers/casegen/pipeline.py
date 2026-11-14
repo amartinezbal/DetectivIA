@@ -2,11 +2,13 @@
 
 spec (difficulty knobs, seed, theme)
   -> blueprint            code decides the structure (always valid and solvable)
+  -> schedule             code decides where everyone is at each moment (after the premise)
   -> stages               generator LLM writes the fiction, slot by slot
   -> assemble             strict ``Case`` validation (integrity + solvability)
   -> lint + playtest      code: generator rules; a bot plays it through the real engine
   -> checker LLM          narrative review; findings are sent back to the stage that
-                          wrote the text, for a limited number of rounds
+                          wrote the text, for a limited number of rounds and of minutes;
+                          after a repair only the texts that changed are reviewed again
   -> accepted | rejected  with a report either way
 """
 
@@ -25,16 +27,23 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from detectivia_core.llm import PROFILE_CASE_CHECKER, PROFILE_CASE_GENERATOR, LLMProvider, get_llm
+from detectivia_core.llm import (
+    PROFILE_CASE_CHECKER,
+    PROFILE_CASE_GENERATOR,
+    LLMError,
+    LLMProvider,
+    get_llm,
+)
 from detectivia_core.models import Case
 
 from . import stages
 from .blueprint import ItemRole, build_blueprint
-from .checker import Finding, LLMChecker, Review, lint
+from .checker import Finding, LLMChecker, Review, lint, text_findings
 from .difficulty import DifficultyParams, resolve
-from .draft import CaseSpec, CastMember, Draft, assemble, item_ids
+from .draft import CaseSpec, CastMember, Draft, assemble, item_ids, slug
 from .playtest import playtest
-from .stages import StageError, Stats
+from .schedule import build_schedule
+from .stages import ModelUse, StageError, Stats
 
 logger = logging.getLogger(__name__)
 
@@ -59,7 +68,16 @@ class GenerationReport(BaseModel):
     llm_calls: int = 0
     llm_retries: int = 0
     output_tokens: int = 0
+    models: dict[str, ModelUse] = Field(
+        default_factory=dict, description="Per model: calls, speed, loads (swaps) and load time."
+    )
     seconds: float = 0.0
+    seconds_writing: float = Field(default=0.0, description="Until the first review starts.")
+    reviews: int = Field(default=0, description="Rounds of the checker LLM.")
+    review_calls: int = Field(default=0, description="Checks put to the checker LLM.")
+    accepted_first_review: bool = Field(
+        default=False, description="Passed the checker with nothing sent back."
+    )
     generator_model: str = ""
     checker_model: str = ""
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
@@ -135,20 +153,38 @@ class CaseGenerator:
         checker: LLMProvider | None,
         *,
         max_repair_rounds: int = 2,
+        max_seconds: float = 600.0,
         on_progress: Progress | None = None,
     ) -> None:
         self.generator = generator
         self.checker = LLMChecker(checker) if checker else None
         self.max_repair_rounds = max_repair_rounds
+        # No repair round starts after this long: a case that is still wrong by then is
+        # cheaper to drop than to keep rewriting.
+        self.max_seconds = max_seconds
+        self._started = 0.0
         self._progress = on_progress or (lambda _msg: None)
 
     @classmethod
     def from_settings(cls, *, check: bool = True, **kwargs: object) -> CaseGenerator:
-        return cls(
-            get_llm(PROFILE_CASE_GENERATOR),
-            get_llm(PROFILE_CASE_CHECKER) if check else None,
-            **kwargs,  # type: ignore[arg-type]
-        )
+        """Writer and checker from the ``case_generator`` and ``case_checker`` profiles.
+        They must be different models: a model reviewing its own text shares its blind
+        spots. There is no single-model mode."""
+        writer = get_llm(PROFILE_CASE_GENERATOR)
+        checker = get_llm(PROFILE_CASE_CHECKER) if check else None
+        if checker and checker.model == writer.model:
+            raise LLMError(
+                f"the case writer and the case checker are both {writer.model!r}; set a "
+                f'different model for the checker, e.g. DETECTIVIA_LLM_PROFILES=\'{{"case_checker": '
+                f'{{"model": "qwen3:14b", "thinking": false}}}}\''
+            )
+        return cls(writer, checker, **kwargs)  # type: ignore[arg-type]
+
+    async def ensure_ready(self) -> None:
+        """Fail before any work if a model is missing (the error names the pull command)."""
+        await self.generator.ensure_ready()
+        if self.checker:
+            await self.checker.llm.ensure_ready()
 
     async def generate(self, spec: CaseSpec) -> GenerationResult:
         started = time.monotonic()
@@ -162,27 +198,50 @@ class CaseGenerator:
             checker_model=self.checker.llm.model if self.checker else "",
         )
         case: Case | None = None
+        self._started = started
         try:
             case = await self._run(spec, params, stats, report)
         except StageError as exc:
             report.errors.append(str(exc))
+        finally:
+            # Leave the GPU to the writer's model, which also voices the characters.
+            await self._use(self.generator)
         report.case_id = case.id if case else None
         report.stage_log = stats.log
         report.llm_calls, report.llm_retries = stats.calls, stats.retries
         report.output_tokens = stats.output_tokens
+        report.models = stats.models
         report.seconds = round(time.monotonic() - started, 1)
         return GenerationResult(case, report)
+
+    async def _use(self, llm: LLMProvider) -> None:
+        """Give the GPU to this model: unload the other one first. Two models that do not
+        fit together are otherwise both kept, the second mostly on the CPU."""
+        other = self.checker.llm if self.checker and llm is self.generator else self.generator
+        if other is not llm and other.model != llm.model:
+            try:
+                await other.unload()
+            except LLMError as exc:
+                logger.warning("could not unload %s: %s", other.model, exc)
 
     async def _run(
         self, spec: CaseSpec, params: DifficultyParams, stats: Stats, report: GenerationReport
     ) -> Case:
         rng = random.Random(spec.seed)
+        await self._use(self.generator)
         blueprint = build_blueprint(params, rng)
         draft = Draft(spec, blueprint)
         llm = self.generator
 
         self._progress("premise")
         await stages.premise(llm, draft, stats, rng)
+        assert draft.premise
+        try:
+            draft.schedule = build_schedule(
+                blueprint, draft.locations, slug(draft.premise.found_at), draft.found_time, rng
+            )
+        except ValueError as exc:
+            raise StageError(f"schedule: {exc}") from exc
         self._progress("cast")
         await stages.cast(llm, draft, stats)
         self._progress("truth")
@@ -200,20 +259,36 @@ class CaseGenerator:
             report.status = "rejected"
             return case
 
+        report.seconds_writing = round(time.monotonic() - self._started, 1)
         review = Review()
+        previous: tuple[Case, Review] | None = None
         if self.checker:
             for round_no in range(self.max_repair_rounds + 1):
                 self._progress(f"review {round_no + 1}")
-                review = await self.checker.review(case, stats)
+                await self._use(self.checker.llm)
+                review = await self.checker.review(case, stats, previous=previous)
+                report.reviews += 1
+                report.review_calls += review.calls
+                # Nothing to repair: passed, or a check went unanswered (already retried).
                 if not review.major or round_no == self.max_repair_rounds:
                     break
+                spent = time.monotonic() - self._started
+                if spent > self.max_seconds:
+                    report.errors.append(
+                        f"time limit: still wrong after {spent:.0f}s (limit {self.max_seconds:.0f}s)"
+                    )
+                    break
+                previous = (case, review)
+                await self._use(self.generator)
                 await self._repair(draft, review.major, stats, report)
                 case = await self._build(draft, spec, report)
                 if report.errors:
                     break
-        report.findings = review.findings
+            report.accepted_first_review = review.passed and report.reviews == 1
+        report.findings = [*text_findings(case), *review.findings]
         report.failed_checks = review.failed_checks
-        report.status = "rejected" if report.errors or review.major else "accepted"
+        accepted = not report.errors and review.passed
+        report.status = "accepted" if accepted else "rejected"
         return case
 
     async def _build(self, draft: Draft, spec: CaseSpec, report: GenerationReport) -> Case:

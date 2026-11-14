@@ -32,7 +32,7 @@ PROFILE_CASE_CHECKER = "case_checker"  # reviews case consistency/solvability
 PROFILE_JUDGE = "judge"  # leak check on NPC replies, accusation grading
 
 DEFAULT_VLLM_BASE_URL = "http://localhost:8000/v1"
-DEFAULT_OLLAMA_BASE_URL = "http://localhost:11434/v1"
+DEFAULT_OLLAMA_BASE_URL = "http://localhost:11434"
 
 
 class LLMConfig(BaseModel):
@@ -43,7 +43,7 @@ class LLMConfig(BaseModel):
     )
     base_url: str | None = Field(
         default=None,
-        description="Custom endpoint. Defaults: 'vllm' localhost:8000/v1, 'ollama' localhost:11434/v1.",
+        description="Custom endpoint. Defaults: 'vllm' localhost:8000/v1, 'ollama' localhost:11434.",
     )
     max_tokens: int = Field(default=1024, ge=1)
     # Sampling. None = the model's default. Ignored by current Claude models, which no
@@ -59,6 +59,14 @@ class LLMConfig(BaseModel):
     # Hybrid-reasoning open models (qwen3, deepseek-r1...): False turns thinking off for
     # faster replies. None = model default. Claude is controlled with `effort` instead.
     thinking: bool | None = None
+    # Ollama only. Thoughts count as generated tokens: this much is allowed on top of
+    # max_tokens when thinking is on.
+    thinking_tokens: int = Field(default=2048, ge=0)
+    # Ollama only: context window in tokens. None = the server's (OLLAMA_CONTEXT_LENGTH).
+    # A prompt that does not fit is cut silently by Ollama; the provider warns.
+    num_ctx: int | None = Field(default=None, ge=512)
+    # Ollama only: how long the model stays loaded after a call ("30m", "0" to unload).
+    keep_alive: str | None = None
     # Anthropic only: re-run a refused request on Anthropic's recommended fallback model.
     # None = enable automatically on models that support it.
     anthropic_fallbacks: bool | None = None

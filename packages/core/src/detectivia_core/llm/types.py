@@ -36,12 +36,31 @@ class Usage(BaseModel):
     output_tokens: int = 0
 
 
+class Timings(BaseModel):
+    """Where the time of a call went, when the backend reports it (Ollama does)."""
+
+    load_s: float = Field(default=0.0, description="Loading the model; a model swap shows here.")
+    prompt_s: float = 0.0
+    generate_s: float = 0.0
+    total_s: float = 0.0
+
+
 class LLMResponse(BaseModel):
     text: str
     provider: str
     model: str = Field(description="Model that actually served the request.")
     stop_reason: StopReason
     usage: Usage = Field(default_factory=Usage)
+    timings: Timings | None = None
+    prompt_truncated: bool = Field(
+        default=False, description="The prompt did not fit the context window."
+    )
+
+    @property
+    def tokens_per_second(self) -> float | None:
+        if not self.timings or self.timings.generate_s <= 0:
+            return None
+        return self.usage.output_tokens / self.timings.generate_s
 
     @property
     def refused(self) -> bool:

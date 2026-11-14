@@ -31,6 +31,7 @@ from .types import (
     LLMResponse,
     Message,
     StopReason,
+    Timings,
     Usage,
 )
 
@@ -53,6 +54,7 @@ __all__ = [
     "Message",
     "Prompt",
     "StopReason",
+    "Timings",
     "Usage",
     "close_all",
     "create_llm",

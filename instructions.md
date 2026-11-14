@@ -28,7 +28,54 @@ uv run detectivia-play
 The first reply takes a few extra seconds while the model loads. After that, each answer
 takes about 3–9 seconds.
 
-## 2. Commands
+## 2. Choose a case
+
+`uv run detectivia-play` always opens the same case, the one written by hand (Ashcombe
+Manor). To play any other case, use the command below instead. It needs the AI running in
+Terminal 1 as well.
+
+**See the list and pick one:**
+
+```bash
+uv run detectivia-casegen play --pick
+```
+
+It lists every case there is, newest first, and asks for a number:
+
+```
+   1. Sands of Deception     5 suspects, 7 people  14 Nov 10:17, benchmark steps123_nothink
+   2. Silent Vespers         3 suspects, 4 people  14 Nov 10:12, benchmark steps123_nothink
+   3. Frozen Retribution     5 suspects, 7 people  14 Nov 10:09, benchmark steps123_nothink
+Which one? (number, or Enter to leave)
+```
+
+Each line shows the title, how many suspects and people it has, when it was made and where
+it comes from: `generated`, `written by hand`, or `benchmark <name>` for cases made during
+a test run. A case you have already finished is marked `(played)`. Fewer suspects means
+an easier case.
+
+**Or name it:** type part of the title, in any case.
+
+```bash
+uv run detectivia-casegen play vespers
+uv run detectivia-casegen play "last orders"
+```
+
+If one case matches, it starts. If several do, you get the short list to pick from.
+
+**Or let the game choose:** with no name it opens the newest generated case you have not
+played, and writes a new one if there is none (about 4 minutes).
+
+```bash
+uv run detectivia-casegen play
+```
+
+Add `--debug` to any of these to see how the game reads you (section 7).
+
+Finishing a `generated` case with an accusation tells the game how hard it was for you, and
+the next case it writes is adjusted. The other kinds of case do not change that.
+
+## 3. Commands
 
 Anything you type that doesn't start with `/` is said out loud to the person you're
 talking to.
@@ -43,14 +90,14 @@ talking to.
 | `/show <clue> [words]` | Show a piece of evidence to the person you're talking to, optionally with a remark: `/show torn_letter Explain this.` |
 | `/state` | See the current person's trust, fear and suspicion |
 | `/accuse` | Name the killer. **This ends the game.** |
-| `/debug` | Show how the game interpreted your last line (see below) |
+| `/debug` | Show how the game interpreted your last line (section 7) |
 | `/help` | Show the commands |
 | `/quit` | Leave the game |
 
 Evidence is referred to by its id, shown in brackets when you find it, e.g.
 `[torn_letter]`. Use `/inv` to see them again.
 
-## 3. How interrogation works
+## 4. How interrogation works
 
 Every character has a level of **trust**, **fear** and **suspicion** toward you. Each line
 you say is read as one or more approaches:
@@ -83,7 +130,7 @@ Things to know:
 - **Testimony is evidence.** When someone tells you something important, it's added to
   your evidence (`New evidence [...]`) and you can show it to others.
 
-## 4. Making an accusation
+## 5. Making an accusation
 
 When you're ready, type `/accuse`. You'll be asked:
 
@@ -106,7 +153,7 @@ You can back out at the final confirmation. Once you confirm, the case is closed
 90 or more makes you a *Master detective*, 70 or more an *Inspector*. After the verdict, the
 game tells you what really happened.
 
-## 5. Tips
+## 6. Tips
 
 - Search every room early. Evidence is your strongest tool.
 - Talk to the witnesses before the suspects. Witnesses often know something that unlocks a
@@ -115,7 +162,7 @@ game tells you what really happened.
 - Remember what people tell you. A lie you catch is worth confronting them with later.
 - Don't accuse on a hunch. Motive, method and evidence all add to your score.
 
-## 6. Seeing how the game reads you
+## 7. Seeing how the game reads you
 
 Start with `uv run detectivia-play --debug`, or type `/debug` during play, to see what
 happens behind each answer:
@@ -130,14 +177,15 @@ happens behind each answer:
 
 This shows hidden information, so it spoils some of the mystery.
 
-## 7. Troubleshooting
+## 8. Troubleshooting
 
 | Problem | Fix |
 |---|---|
 | `Can't reach the LLM` | The AI isn't running. Start `./infra/ollama/serve.sh` in another terminal. |
-| `model "qwen3:8b" not found` | Download it once: `ollama pull qwen3:8b` |
+| `model "mistral-nemo" not found` | Download it once: `ollama pull mistral-nemo` (the characters). Writing new cases also needs `ollama pull qwen3:14b`. |
 | Replies are very slow | Check `ollama ps` shows `100% GPU`. Close other programs using the GPU. |
 | Warning about `VIRTUAL_ENV` | Harmless. Run `deactivate` first to hide it. |
 | `ollama: command not found` | Add `~/.local/bin` to your `PATH`, or run `~/.local/ollama/bin/ollama` directly. |
 
-To play another case: `uv run detectivia-play path/to/case.json`.
+To play another case, see section 2. A file path also works with either command:
+`uv run detectivia-play path/to/case.json`.

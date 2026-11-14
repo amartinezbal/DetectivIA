@@ -84,6 +84,14 @@ class LLMProvider(ABC):
         except ValidationError as exc:
             raise LLMOutputError(f"output does not match {output_type.__name__}: {exc}") from exc
 
+    async def ensure_ready(self) -> None:  # noqa: B027 - optional hook
+        """Raise an :class:`LLMError` saying what to do if the model cannot be used (not
+        downloaded, server not running). Backends that cannot tell do nothing."""
+
+    async def unload(self) -> None:  # noqa: B027 - optional hook
+        """Free the memory the model holds on a local server, so another model can have
+        the GPU. Backends that do not hold one do nothing."""
+
     async def aclose(self) -> None:  # noqa: B027 - optional hook
         """Release network resources."""
 

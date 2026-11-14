@@ -19,6 +19,7 @@ from detectivia_core.models import Case, CharacterRole, Metric
 
 from .blueprint import Blueprint, CharSlot, ClueRole, Condition
 from .difficulty import MAX_SUSPECTS, Knobs
+from .schedule import Schedule
 
 
 class CaseSpec(BaseModel):
@@ -111,8 +112,15 @@ class EventOut(_Out):
     is_public: bool = False
 
 
-class TimelineOut(_Out):
-    events: list[EventOut]
+class BeatOut(_Out):
+    key: str
+    description: str
+
+
+class BeatsOut(_Out):
+    """What happens in each moment of the schedule. Times, places and people are code's."""
+
+    events: list[BeatOut]
 
 
 class ClueOut(_Out):
@@ -151,6 +159,7 @@ class Draft:
     spec: CaseSpec
     blueprint: Blueprint
     premise: PremiseOut | None = None
+    schedule: Schedule | None = None
     cast: dict[str, CastMember] = field(default_factory=dict)
     truth: TruthOut | None = None
     timeline: list[EventOut] = field(default_factory=list)
@@ -234,24 +243,6 @@ def unique_ids(raw: dict[str, str]) -> dict[str, str]:
 
 def parse_time(text: str) -> datetime:
     return datetime.fromisoformat(text.strip().replace("Z", "")).replace(tzinfo=None)
-
-
-def coerce_time(text: str, reference: datetime) -> datetime:
-    """An event time as the model wrote it: ISO, or just a clock time ("22:45", "10:45 pm"),
-    which is taken to be on the reference date."""
-    try:
-        return parse_time(text)
-    except ValueError:
-        pass
-    match = re.search(r"(\d{1,2})[:.h](\d{2})\s*([ap])?", text.lower())
-    if not match:
-        raise ValueError(f"not a time: {text!r}")
-    hour, minute = int(match.group(1)), int(match.group(2))
-    if match.group(3) == "p" and hour < 12:
-        hour += 12
-    if match.group(3) == "a" and hour == 12:
-        hour = 0
-    return reference.replace(hour=hour, minute=minute, second=0, microsecond=0)
 
 
 def clean_topics(raw: list[str], content: str, extra: list[str], limit: int = 8) -> list[str]:
@@ -351,8 +342,8 @@ def confession_clue(draft: Draft) -> ClueOut:
 
 
 def assemble(draft: Draft) -> Case:
-    bp, premise, truth = draft.blueprint, draft.premise, draft.truth
-    assert premise and truth
+    bp, premise, truth, schedule = draft.blueprint, draft.premise, draft.truth, draft.schedule
+    assert premise and truth and schedule
     chars, clue_id, items = draft.char_ids, draft.clue_ids, item_ids(draft)
     locations = draft.locations
     name_words = [w for m in draft.cast.values() for w in words(m.name) if w not in _HONORIFICS]
@@ -455,6 +446,10 @@ def assemble(draft: Draft) -> Case:
                 "alibi": {
                     "claimed": know.alibi_claimed,
                     "is_truthful": slot.alibi_truthful,
+                    # Whoever the schedule put in the same place can vouch for them.
+                    "corroborated_by": [chars[s] for s in schedule.companions(slot.slot)]
+                    if slot.alibi_truthful
+                    else [],
                     "actual": None
                     if slot.alibi_truthful
                     else (know.alibi_actual or "Not where they claim to have been."),
