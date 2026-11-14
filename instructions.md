@@ -40,24 +40,24 @@ Terminal 1 as well.
 uv run detectivia-casegen play --pick
 ```
 
-It lists every case there is, newest first, and asks for a number:
+It lists the cases there are to play, newest first, and asks for a number:
 
 ```
-   1. Sands of Deception     5 suspects, 7 people  14 Nov 10:17, benchmark steps123_nothink
-   2. Silent Vespers         3 suspects, 4 people  14 Nov 10:12, benchmark steps123_nothink
-   3. Frozen Retribution     5 suspects, 7 people  14 Nov 10:09, benchmark steps123_nothink
+   1. Silent Code                  3 suspects, 4 people  13 Nov 12:20, generated
+   2. Shadows on the Set           3 suspects, 4 people  13 Nov 12:14, generated
+   3. The Torn Letter at Ashcombe Manor 3 suspects, 4 people  11 Nov 18:23, written by hand
 Which one? (number, or Enter to leave)
 ```
 
 Each line shows the title, how many suspects and people it has, when it was made and where
-it comes from: `generated`, `written by hand`, or `benchmark <name>` for cases made during
-a test run. A case you have already finished is marked `(played)`. Fewer suspects means
+it comes from: `generated` or `written by hand`. Cases made during a benchmark run are not
+listed. A case you have already finished is marked `(played)`. Fewer suspects means
 an easier case.
 
 **Or name it:** type part of the title, in any case.
 
 ```bash
-uv run detectivia-casegen play vespers
+uv run detectivia-casegen play shadows
 uv run detectivia-casegen play "last orders"
 ```
 

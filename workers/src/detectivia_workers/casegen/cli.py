@@ -129,23 +129,15 @@ async def _cmd_generate(args: argparse.Namespace) -> int:
 
 
 def known_cases(paths: Paths) -> list[Path]:
-    """Every case file there is to play, newest first: the generated ones, the ones written
-    by hand and the ones accepted in benchmark runs."""
-    root = paths.root
-    found = [
-        *paths.cases.glob("*.json"),
-        *(root / "cases").glob("*.json"),
-        *(root / "casegen" / "bench").glob("*/cases/generated/*.json"),
-    ]
+    """Every case file there is to play, newest first: the generated ones and the ones
+    written by hand. Cases accepted in benchmark runs are left out: they measure the
+    pipeline and are not for playing."""
+    found = [*paths.cases.glob("*.json"), *(paths.root / "cases").glob("*.json")]
     return sorted(found, key=lambda p: p.stat().st_mtime, reverse=True)
 
 
 def _origin(path: Path, paths: Paths) -> str:
-    if path.parent == paths.cases:
-        return "generated"
-    if path.parent == paths.root / "cases":
-        return "written by hand"
-    return f"benchmark {path.parents[2].name}"
+    return "generated" if path.parent == paths.cases else "written by hand"
 
 
 def matching_cases(paths: Paths, word: str) -> list[Path]:

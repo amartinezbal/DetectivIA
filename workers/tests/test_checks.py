@@ -404,14 +404,18 @@ async def test_a_case_is_found_by_part_of_its_title(tmp_path, monkeypatch) -> No
     paths = Paths(tmp_path)
     paths.cases.mkdir(parents=True)
     (paths.cases / f"{case.id}.json").write_text(case.model_dump_json(), "utf-8")
+    other = case.model_copy(update={"title": "Other Story"}).model_dump_json()
+    (tmp_path / "cases" / "other_story_1.json").write_text(other, "utf-8")
+    # A case made by a benchmark run is not offered.
     run = tmp_path / "casegen" / "bench" / "run1" / "cases" / "generated"
     run.mkdir(parents=True)
-    (run / "other_story_1.json").write_text(
-        case.model_copy(update={"title": "Other Story"}).model_dump_json(), "utf-8"
+    (run / "bench_story_1.json").write_text(
+        case.model_copy(update={"title": "Bench Story"}).model_dump_json(), "utf-8"
     )
     assert len(cli.known_cases(paths)) == 2
     assert [p.name for p in cli.matching_cases(paths, "quiet cellar")] == [f"{case.id}.json"]
     assert [p.name for p in cli.matching_cases(paths, "other")] == ["other_story_1.json"]
+    assert cli.matching_cases(paths, "bench") == []
     monkeypatch.setattr("builtins.input", lambda _: "2")
     picked = cli.choose_case(paths, cli.known_cases(paths), set())
     assert picked == cli.known_cases(paths)[1]
