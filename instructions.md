@@ -9,7 +9,60 @@ English, and **how you talk matters**. Someone you treat kindly may trust you wi
 saw. Someone you push too hard may get scared, get suspicious, or refuse to speak to you.
 Some of them will lie.
 
-## 1. Start the game
+There are two ways to play: in the browser (section 1) or in the terminal (section 2
+onwards). Both use the same cases and the same characters.
+
+## 1. Play in the browser
+
+You need two terminals, both opened in the project folder (`~/PycharmProjects/DetectivIA`).
+
+**Terminal 1: start the AI** and leave it running:
+
+```bash
+./infra/ollama/serve.sh
+```
+
+**Terminal 2: start the game:**
+
+```bash
+./infra/web.sh
+```
+
+Then open **http://localhost:5173** in your browser.
+
+**Language.** The switch at the top right (English / Español) changes the language of the
+page, and of the next case you have written. A case stays in the language it was written
+in, shown on its card: its people answer in that language, so speak to them in it.
+
+**The menu.** Every case is listed with its place, how many suspects it has and whether
+you have played it. Press **Play** on one. Or use **Write a new case**: you can say where
+it should happen ("a 1950s ocean liner"), press **Write it**, and wait about four minutes
+while the page shows what is being written. When it is ready, press **Play it**.
+
+**The game screen** has three parts:
+
+- **Left: people and places.** Press a person to talk to them. Press **Search** next to a
+  place to look for evidence there. When someone
+  tells you where to look, the place is marked **new lead**: search it again.
+- **Middle: the conversation.** Type what you want to say and press Enter. The three bars
+  show that person's trust, fear and suspicion toward you.
+- **Right: your evidence.** Press a piece of evidence to read it. Press **Show** on it and
+  it will be shown to the person with your next line.
+
+At the top, **Case file** shows the briefing again, and **Accuse** lets you name the
+killer, the motive, the method and the evidence. That ends the case and shows your score
+and what really happened.
+
+If a reply makes no sense, press **Makes no sense?** under it. It is saved with the
+conversation so the game can be improved.
+
+You can close the page and come back: the game is still there as long as Terminal 2 keeps
+running. Every game is also saved in `data/play/`.
+
+How interrogation works, scoring and tips are the same as in the terminal: see sections 5
+to 7.
+
+## 2. Play in the terminal
 
 You need two terminals, both opened in the project folder (`~/PycharmProjects/DetectivIA`).
 
@@ -28,7 +81,7 @@ uv run detectivia-play
 The first reply takes a few extra seconds while the model loads. After that, each answer
 takes about 3–9 seconds.
 
-## 2. Choose a case
+## 3. Choose a case
 
 `uv run detectivia-play` always opens the same case, the one written by hand (Ashcombe
 Manor). To play any other case, use the command below instead. It needs the AI running in
@@ -70,12 +123,12 @@ played, and writes a new one if there is none (about 4 minutes).
 uv run detectivia-casegen play
 ```
 
-Add `--debug` to any of these to see how the game reads you (section 7).
+Add `--debug` to any of these to see how the game reads you (section 8).
 
 Finishing a `generated` case with an accusation tells the game how hard it was for you, and
 the next case it writes is adjusted. The other kinds of case do not change that.
 
-## 3. Commands
+## 4. Commands
 
 Anything you type that doesn't start with `/` is said out loud to the person you're
 talking to.
@@ -85,19 +138,19 @@ talking to.
 | `/cast` | List the people in the house |
 | `/talk <name>` | Start talking to someone. A first name or id works: `/talk rosa` |
 | `/locations` | List the places you can search |
-| `/search <place>` | Search a place for evidence: `/search study` |
+| `/search <place>` | Search a place for evidence: `/search study`. Search again after a `New lead` |
 | `/inv` | List the evidence you hold |
 | `/show <clue> [words]` | Show a piece of evidence to the person you're talking to, optionally with a remark: `/show torn_letter Explain this.` |
 | `/state` | See the current person's trust, fear and suspicion |
 | `/accuse` | Name the killer. **This ends the game.** |
-| `/debug` | Show how the game interpreted your last line (section 7) |
+| `/debug` | Show how the game interpreted your last line (section 8) |
 | `/help` | Show the commands |
 | `/quit` | Leave the game |
 
 Evidence is referred to by its id, shown in brackets when you find it, e.g.
 `[torn_letter]`. Use `/inv` to see them again.
 
-## 4. How interrogation works
+## 5. How interrogation works
 
 Every character has a level of **trust**, **fear** and **suspicion** toward you. Each line
 you say is read as one or more approaches:
@@ -130,7 +183,7 @@ Things to know:
 - **Testimony is evidence.** When someone tells you something important, it's added to
   your evidence (`New evidence [...]`) and you can show it to others.
 
-## 5. Making an accusation
+## 6. Making an accusation
 
 When you're ready, type `/accuse`. You'll be asked:
 
@@ -153,16 +206,19 @@ You can back out at the final confirmation. Once you confirm, the case is closed
 90 or more makes you a *Master detective*, 70 or more an *Inspector*. After the verdict, the
 game tells you what really happened.
 
-## 6. Tips
+## 7. Tips
 
 - Search every room early. Evidence is your strongest tool.
+- A first search does not find everything. Some things are out of sight until someone
+  tells you where to look; the game then says `New lead` and that place is worth searching
+  again.
 - Talk to the witnesses before the suspects. Witnesses often know something that unlocks a
   suspect.
 - Watch `/state`. If fear is high and trust is low, you may get more by changing tack.
 - Remember what people tell you. A lie you catch is worth confronting them with later.
 - Don't accuse on a hunch. Motive, method and evidence all add to your score.
 
-## 7. Seeing how the game reads you
+## 8. Seeing how the game reads you
 
 Start with `uv run detectivia-play --debug`, or type `/debug` during play, to see what
 happens behind each answer:
@@ -177,7 +233,7 @@ happens behind each answer:
 
 This shows hidden information, so it spoils some of the mystery.
 
-## 8. Troubleshooting
+## 9. Troubleshooting
 
 | Problem | Fix |
 |---|---|
@@ -187,5 +243,5 @@ This shows hidden information, so it spoils some of the mystery.
 | Warning about `VIRTUAL_ENV` | Harmless. Run `deactivate` first to hide it. |
 | `ollama: command not found` | Add `~/.local/bin` to your `PATH`, or run `~/.local/ollama/bin/ollama` directly. |
 
-To play another case, see section 2. A file path also works with either command:
+To play another case, see section 3. A file path also works with either command:
 `uv run detectivia-play path/to/case.json`.

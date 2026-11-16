@@ -35,6 +35,7 @@ from .draft import (
     CluesOut,
     Draft,
     EventOut,
+    ItemOut,
     KnowledgeOut,
     PremiseOut,
     TextOut,
@@ -42,6 +43,7 @@ from .draft import (
     confession_clue,
     parse_time,
     person_slug,
+    say,
     slug,
     words,
 )
@@ -53,6 +55,7 @@ from .schedule import (
     mentions,
     misplaced,
     misplaced_rooms,
+    places_in,
     set_times,
     snap_times,
     unknown_times,
@@ -683,8 +686,15 @@ description: one concrete sentence telling what happens there, naming the people
 
     def check(out: BeatsOut) -> list[str]:
         problems = []
-        if sorted(e.key for e in out.events) != sorted(keys):
-            problems.append(f"events must have exactly these keys, once each: {keys}")
+        # Entries the plan has no moment for (the discovery, a moment written twice) are
+        # dropped; only a missing one is a problem.
+        first = {e.key: e for e in reversed(out.events) if e.key in keys}
+        out.events = [first[k] for k in keys if k in first]
+        missing = [k for k in keys if k not in first]
+        if missing:
+            problems.append(
+                f"events must have exactly these keys, once each: {keys}; missing: {missing}"
+            )
             return problems
         for e in out.events:
             if len(e.description) < 20:
@@ -734,6 +744,8 @@ def _clue_note(d: Draft, c: ClueSlot) -> str:
     assert t
     killer = d.name(bp.killer.slot)
     found = f" Found by searching {sch.clue_places[c.slot]}." if c.searchable else ""
+    if c.searchable and bp.lead_to(c.slot):
+        found += " It is out of sight there: say what it is behind, under or inside."
     if c.role is ClueRole.REQUIRED:
         assert c.aspect
         fact = getattr(t, c.aspect.value)
@@ -769,8 +781,7 @@ def _clue_note(d: Draft, c: ClueSlot) -> str:
     if c.role is ClueRole.MISLEADING:
         return (
             f"- {c.slot}: it seems to give {target} a motive ({text.description}) "
-            f"without mentioning the innocent explanation. It does not say where {target} "
-            f"was at {sch.murder_time:%H:%M}.{found}"
+            f"without mentioning the innocent explanation.{found}"
         )
     return (
         f"- {c.slot}: it proves {target} could not have done it: it shows they were in "
@@ -942,6 +953,16 @@ def _item_note(d: Draft, c: CharSlot, item: ItemSlot) -> str:
             assert clue
             verb = "tells" if item.role is ItemRole.TESTIMONY else "produces and explains"
             return f'- {item.slot} (held back at first): {name} {verb} this evidence: "{clue.name}: {clue.description}" Same facts, same time and place, in their own voice.'
+        case ItemRole.LEAD:
+            hidden = d.clues[item.unlocks or ""]
+            room = sch.clue_places[item.unlocks or ""]
+            return (
+                f"- {item.slot} (held back at first): A LEAD. {name} tells the detective that "
+                f"{room} is worth searching: earlier that day {name} noticed something out of "
+                f'place there (what the detective will then find: "{hidden.name}: '
+                f'{hidden.description}"). {name} names {room} and says roughly where to look, '
+                f"without knowing what it proves. No clock time. topics include the place."
+            )
         case ItemRole.MOTIVE_SECRET:
             return f"- {item.slot} (SECRET): admits the motive, not yet the murder: {t.motive} cover_story: a smooth denial that there was any trouble with the victim."
         case ItemRole.CONFESSION:
@@ -1024,6 +1045,13 @@ Each item:
             problems.append("alibi_actual must say what they really did")
         if len(out.alibi_claimed) < 8:
             problems.append("alibi_claimed is missing")
+        for item in slots:
+            if item.role is ItemRole.LEAD:
+                room = sch.clue_places[item.unlocks or ""]
+                if room not in places_in(by_slot[item.slot].content, d.locations):
+                    problems.append(
+                        Soft(f"{item.slot}: it must tell the detective to look in {room}")
+                    )
         # What they say truthfully must fit the schedule (their lies need not).
         for label, text in true_texts.items():
             problems += _time_problems(d, label, text)
@@ -1046,6 +1074,9 @@ Each item:
             i.content, i.cover_story = _snap(d, i.content), _snap(d, i.cover_story)
             # What they could not have seen from where they were is left out.
             i.content = without_misplaced(sch, c.slot, i.content, d.locations, names)
+        for item in slots:
+            if item.role is ItemRole.LEAD:
+                _point_at(d, by_item(out, item.slot), sch.clue_places[item.unlocks or ""])
 
     d.knowledge[c.slot] = await ask(
         llm,
@@ -1059,6 +1090,20 @@ Each item:
         warmth=-0.1,
         fix=fix,
     )
+
+
+def by_item(out: KnowledgeOut, slot: str) -> ItemOut:
+    return next(i for i in out.items if i.slot == slot)
+
+
+def _point_at(d: Draft, item: ItemOut, room: str) -> None:
+    """A lead is no use unless it names the place and can be asked about by it."""
+    words = room.replace("_", " ")
+    if room not in places_in(item.content, d.locations):
+        item.content = f"{item.content.rstrip()} {say(d.spec.language, 'look_in', room=words)}"
+    for word in words.split():
+        if len(word) >= 3 and word.lower() not in (t.lower() for t in item.topics):
+            item.topics.append(word.lower())
 
 
 # --- small rewrites used by the repair loop --------------------------------------------------------

@@ -367,3 +367,34 @@ def test_quote_matching_is_tolerant_of_punctuation() -> None:
     assert quote_in_reply("doctor\u2019s car", "It was the Doctor's car, sir.")
     assert not quote_in_reply("arsenic", "I put arsenic in it")  # too short to be evidence
     assert not quote_in_reply("I poisoned him", "I did not poison him")
+
+
+async def test_a_hidden_clue_is_found_only_after_someone_says_where_to_look(
+    case_json: str, llms
+) -> None:
+    data = json.loads(case_json)
+    vial = next(c for c in data["clues"] if c["id"] == "arsenic_vial")
+    vial["unlocked_by"] = ["heard_study_argument"]
+    s = GameSession(
+        Case.model_validate(data),
+        classifier_llm=llms["classifier"],
+        npc_llm=llms["npc"],
+        judge_llm=llms["judge"],
+        seed=0,
+    )
+    # Searching first finds nothing of it, however often.
+    assert s.search("conservatory") == [] and s.search("conservatory") == []
+    assert s.leads() == []
+    # Nor does talking, while Rosa keeps it to herself.
+    quiet = await s.talk("rosa", "Good evening.")
+    assert quiet.new_leads == [] and s.search("conservatory") == []
+
+    # Shown the letter, she tells what she heard: that is the lead.
+    s.search("study")
+    llms["classifier"].queue(cls_json(topics=["argument"]))
+    result = await s.talk("rosa", "Explain this.", present=["torn_letter"])
+    assert "heard_study_argument" in result.turn.revealed_item_ids
+    assert result.new_leads == ["conservatory"] and s.leads() == ["conservatory"]
+
+    assert [c.id for c in s.search("conservatory")] == ["arsenic_vial"]
+    assert s.leads() == []

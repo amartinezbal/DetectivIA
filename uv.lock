@@ -320,6 +320,7 @@ version = "0.1.0"
 source = { editable = "backend" }
 dependencies = [
     { name = "detectivia-core" },
+    { name = "detectivia-workers" },
     { name = "fastapi" },
     { name = "uvicorn", extra = ["standard"] },
 ]
@@ -332,6 +333,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "detectivia-core", editable = "packages/core" },
+    { name = "detectivia-workers", editable = "workers" },
     { name = "fastapi", specifier = ">=0.115" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.32" },
 ]

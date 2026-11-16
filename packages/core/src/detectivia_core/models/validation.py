@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
-from .character import CharacterRole
+from .character import CharacterRole, Disclosure
 from .conditions import ReferenceKind
 
 if TYPE_CHECKING:
@@ -46,6 +46,10 @@ def validate_case(case: Case) -> list[Issue]:
     event_ids = {e.id for e in case.timeline}
     herring_ids = {h.id for h in case.red_herrings}
     locations = set(case.setting.locations)
+    item_ids = {i.id for ch in case.characters for i in ch.items()}
+    free_ids = {
+        i.id for ch in case.characters for i in ch.items() if i.disclosure is Disclosure.VOLUNTEERED
+    }
 
     for label, ids in [
         ("character", [c.id for c in case.characters]),
@@ -94,6 +98,18 @@ def validate_case(case: Case) -> list[Issue]:
             err("unknown_location", f"{owner} is at {c.location!r}, not in setting.locations")
         if t.killer_id in c.exonerates:
             err("clue_exonerates_killer", f"{owner} exonerates the real killer")
+        if c.unlocked_by and not c.location:
+            err("lead_without_location", f"{owner} has unlocked_by but no location to search")
+        check_refs(owner, c.unlocked_by, item_ids, "knowledge item")
+        for ref in c.unlocked_by:
+            if ref in free_ids:
+                # The engine only records what a character decides to reveal; what they
+                # say freely is never recorded, so it would never unlock anything.
+                err(
+                    "lead_is_volunteered",
+                    f"{owner} is unlocked by {ref!r}, which is volunteered; a lead must be "
+                    "a guarded or secret item",
+                )
 
     # --- characters ---
     for ch in case.characters:
@@ -161,15 +177,22 @@ def reachable_clues(case: Case) -> set[str]:
     """Clues obtainable under optimistic play, computed as a fixpoint.
 
     Start with every clue found by searching a location, then repeatedly reveal any
-    knowledge item whose condition can be satisfied with what is already available.
+    knowledge item whose condition can be satisfied with what is already available. A
+    clue that needs a lead (``unlocked_by``) is found once one of those items is revealed.
     Evidence prerequisites that form a cycle are correctly reported as unreachable.
     """
-    available = {c.id for c in case.clues if c.location}
+    available = {c.id for c in case.clues if c.location and not c.unlocked_by}
+    hidden = [c for c in case.clues if c.location and c.unlocked_by]
     revealed: dict[str, set[str]] = {ch.id: set() for ch in case.characters}
 
     changed = True
     while changed:
         changed = False
+        told = set().union(*revealed.values())
+        for clue in hidden:
+            if clue.id not in available and told & set(clue.unlocked_by):
+                available.add(clue.id)
+                changed = True
         for ch in case.characters:
             for item in ch.items():
                 if item.id in revealed[ch.id]:

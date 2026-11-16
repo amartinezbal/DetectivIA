@@ -371,3 +371,19 @@ async def test_judge_flagging_a_feeling_does_not_cost_a_retry(session) -> None:
     result = await s.talk("rosa", "How did you feel?")
     assert result.leak_checks[0].ok
     assert len(npc.calls) == 1
+
+
+def test_fallback_lines_follow_the_language_of_the_case() -> None:
+    import random
+
+    from detectivia_core.engine.variety import fallback_choice
+    from detectivia_core.models import NPCAction
+
+    rng = random.Random(0)
+    spanish = fallback_choice(NPCAction.REFUSE, rng, language="es")
+    assert (
+        detect_language(spanish + " " + fallback_choice(NPCAction.DEFLECT, rng, language="es"))
+        == "es"
+    )
+    # A language with no lines of its own falls back on English.
+    assert fallback_choice(NPCAction.REFUSE, rng, language="fr").isascii()

@@ -330,13 +330,40 @@ def item_ids(draft: Draft) -> dict[str, str]:
     }
 
 
+# The few sentences code writes itself, in the language of the case (English otherwise).
+_TEXTS = {
+    "en": {
+        "confession": "{killer}'s confession",
+        "confesses": "{killer} admits to killing {victim}.",
+        "found_dead": "{victim} is found dead: {cause}.",
+        "look_in": "You should take a look in the {room}.",
+    },
+    "es": {
+        "confession": "Confesión de {killer}",
+        "confesses": "{killer} admite haber matado a {victim}.",
+        "found_dead": "{victim} aparece sin vida: {cause}.",
+        "look_in": "Debería echar un vistazo en: {room}.",
+    },
+}
+
+
+def _say(draft: Draft, key: str, **values: str) -> str:
+    return say(draft.spec.language, key, **values)
+
+
+def say(language: str, key: str, **values: str) -> str:
+    texts = _TEXTS.get(language.split("-")[0].lower(), _TEXTS["en"])
+    return texts[key].format(**values)
+
+
 def confession_clue(draft: Draft) -> ClueOut:
     assert draft.truth and draft.premise
     killer = draft.name(draft.blueprint.killer.slot)
     return ClueOut(
         slot="c_confession",
-        name=f"{killer}'s confession",
-        description=f"{killer} admits to killing {draft.premise.victim_name}. {draft.truth.means}",
+        name=_say(draft, "confession", killer=killer),
+        description=_say(draft, "confesses", killer=killer, victim=draft.premise.victim_name)
+        + f" {draft.truth.means}",
         kind="testimonial",
     )
 
@@ -370,7 +397,9 @@ def assemble(draft: Draft) -> Case:
             "id": "body_found",
             "time": draft.found_time.isoformat(),
             "location": slug(premise.found_at),
-            "description": f"{premise.victim_name} is found dead: {premise.cause_of_death}.",
+            "description": _say(
+                draft, "found_dead", victim=premise.victim_name, cause=premise.cause_of_death
+            ),
             "involves_victim": True,
             "is_public_knowledge": True,
         }
@@ -389,6 +418,7 @@ def assemble(draft: Draft) -> Case:
                 "description": out.description,
                 "kind": kind,
                 "location": slug(out.location or "") if c.searchable else None,
+                "unlocked_by": [items[i.slot] for i in bp.items if i.unlocks == c.slot],
                 "implicates": [chars[s] for s in c.implicates],
                 "exonerates": [chars[s] for s in c.exonerates],
                 "establishes": [a.value for a in c.establishes],

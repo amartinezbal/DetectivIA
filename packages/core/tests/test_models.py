@@ -155,3 +155,51 @@ def test_schema_export(tmp_path) -> None:
 
     paths = export(tmp_path)
     assert {p.name for p in paths} >= {"case.schema.json", "npc_state.schema.json"}
+
+
+# --- clues that need a lead -----------------------------------------------------------
+
+
+def hide_vial(d: dict, behind: str = "heard_study_argument") -> None:
+    next(c for c in d["clues"] if c["id"] == "arsenic_vial")["unlocked_by"] = [behind]
+
+
+def test_a_clue_that_needs_a_lead_is_reachable_through_it(case_json: str) -> None:
+    case = Case.model_validate(mutate(case_json, hide_vial))
+    assert "arsenic_vial" in reachable_clues(case)
+
+
+def test_a_lead_must_be_something_a_character_knows(case_json: str) -> None:
+    with pytest.raises(ValidationError, match="dangling_reference"):
+        Case.model_validate(mutate(case_json, lambda d: hide_vial(d, "nobody_knows")))
+
+
+def test_a_lead_needs_a_place_to_search(case_json: str) -> None:
+    def no_place(d: dict) -> None:
+        clue = next(c for c in d["clues"] if c["id"] == "overheard_argument")
+        clue["unlocked_by"] = ["heard_study_argument"]
+
+    with pytest.raises(ValidationError, match="lead_without_location"):
+        Case.model_validate(mutate(case_json, no_place))
+
+
+def test_a_lead_that_needs_the_clue_it_points_to_is_unsolvable(case_json: str) -> None:
+    def cycle(d: dict) -> None:
+        char(d, "rosa")["knowledge"].append(
+            {
+                "id": "saw_the_vial",
+                "content": "There was a little bottle behind the orchids.",
+                "disclosure": "guarded",
+                "reveal_condition": {"type": "evidence_presented", "clue_id": "arsenic_vial"},
+            }
+        )
+        hide_vial(d, "saw_the_vial")
+
+    with pytest.raises(ValidationError, match="unreachable_required_clue"):
+        Case.model_validate(mutate(case_json, cycle))
+
+
+def test_a_lead_cannot_be_something_said_freely(case_json: str) -> None:
+    # What a character volunteers is never recorded as revealed, so it would unlock nothing.
+    with pytest.raises(ValidationError, match="lead_is_volunteered"):
+        Case.model_validate(mutate(case_json, lambda d: hide_vial(d, "found_body")))

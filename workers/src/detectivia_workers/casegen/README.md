@@ -129,6 +129,7 @@ harder, and is learned from play:
 | `chains` | 0: none. 1: a witness must first admit a smaller thing. 2: also, the object that gets a witness talking is itself held by another character |
 | `evidence_gating` | evidence is an alternative to rapport (`either`), mostly needed (`mixed`), or needed on top of it (`both`) |
 | `guardedness` | how wary characters start and how little each tactic moves them |
+| `leads` | 0 to 3 of the clues found by searching stay hidden until a character tells the detective where to look |
 
 **Learning (`DifficultyLearner`).** After each playthrough of a generated case:
 

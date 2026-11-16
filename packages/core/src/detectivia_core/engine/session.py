@@ -61,6 +61,8 @@ class TurnResult:
     decision: NPCDecision
     leak_checks: list[LeakCheckResult] = field(default_factory=list)
     new_clues: list[Clue] = field(default_factory=list)
+    # Places this turn gave the detective a reason to search (again).
+    new_leads: list[str] = field(default_factory=list)
     used_fallback_line: bool = False
     style: TurnStyle | None = None
     # A draft was too close to something the NPC already said and was regenerated.
@@ -130,12 +132,27 @@ class GameSession:
         if location not in self.case.setting.locations:
             raise GameError(f"unknown location {location!r}")
         self.searched.add(location)
-        found = [
-            c for c in self.case.clues if c.location == location and c.id not in self.inventory
-        ]
+        found = [c for c in self._findable() if c.location == location]
         for clue in found:
             self.inventory[clue.id] = clue
         return found
+
+    def _findable(self) -> list[Clue]:
+        """Clues a search would find now: not held yet, and either in plain sight or
+        pointed out by something a character has told the detective."""
+        told = {i for state in self.states.values() for i in state.revealed_item_ids}
+        return [
+            c
+            for c in self.case.clues
+            if c.location
+            and c.id not in self.inventory
+            and (not c.unlocked_by or told & set(c.unlocked_by))
+        ]
+
+    def leads(self) -> list[str]:
+        """Places where something a character pointed out is still to be found."""
+        places = {c.location for c in self._findable() if c.unlocked_by and c.location}
+        return [loc for loc in self.locations if loc in places]
 
     # --- interrogation ----------------------------------------------------------------
 
@@ -176,6 +193,7 @@ class GameSession:
         reply, checks = voiced.reply, voiced.checks
 
         # commit
+        leads_before = set(self.leads())
         new_clues: list[Clue] = []
         for item in decision.reveal:
             state.record_reveal(item, trigger=decision.reasons.get(item.id, "policy"))
@@ -214,6 +232,7 @@ class GameSession:
             decision=decision,
             leak_checks=checks,
             new_clues=new_clues,
+            new_leads=[loc for loc in self.leads() if loc not in leads_before],
             used_fallback_line=voiced.used_fallback,
             style=style,
             repetition_retry=voiced.repetition_retry,
@@ -311,7 +330,7 @@ class GameSession:
 
         last = out.checks[-1] if out.checks else None
         if not out.reply or (last and (last.leaked or last.invented)):
-            out.reply = fallback_line(decision, self.rng, avoid=recent)
+            out.reply = fallback_line(decision, self.rng, avoid=recent, language=style.language)
             out.used_fallback = True
         elif last and last.missing:
             # No leak, but a decided reveal still wasn't voiced: add it in the NPC's words

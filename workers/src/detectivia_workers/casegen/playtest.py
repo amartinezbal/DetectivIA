@@ -79,5 +79,7 @@ async def playtest(case: Case, *, max_rounds: int = 40, seed: int = 0) -> Playte
                 classifier.queue(_approach(item))
                 await session.talk(character.id, "Tell me.", present=list(session.inventory))
                 turns += 1
+                for location in session.leads():
+                    session.search(location)
     missing = sorted(goal - set(session.inventory))
     return PlaytestResult(not missing, turns, missing)

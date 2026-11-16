@@ -44,6 +44,7 @@ class ItemRole(StrEnum):
     CONFESSION = "confession"
     HERRING_SECRET = "herring_secret"
     PRIVATE_SECRET = "private_secret"
+    LEAD = "lead"  # tells the detective where to search for a hidden clue
 
 
 @dataclass
@@ -82,6 +83,7 @@ class ItemSlot:
     condition: Condition
     clue: str | None = None
     herring: str | None = None
+    unlocks: str | None = None  # a lead: the hidden clue it points the detective to
 
     @property
     def is_secret(self) -> bool:
@@ -116,6 +118,10 @@ class Blueprint:
 
     def items_of(self, owner: str) -> list[ItemSlot]:
         return [i for i in self.items if i.owner == owner]
+
+    def lead_to(self, clue: str) -> ItemSlot | None:
+        """The item that tells the detective where to look for this clue, if it is hidden."""
+        return next((i for i in self.items if i.unlocks == clue), None)
 
     def required_clue(self, aspect: TruthAspect) -> ClueSlot:
         return next(c for c in self.clues if c.required and c.aspect is aspect)
@@ -375,5 +381,31 @@ def build_blueprint(params: DifficultyParams, rng: random.Random) -> Blueprint:
                     threshold(c.lever, p.gate - 0.15),
                 )
             )
+
+    # Leads: some clues are not found by a first search. Someone has to say where to look.
+    # Decided last, so the choices above are the same with or without them.
+    hideable = [
+        c
+        for c in clues
+        if c.searchable and c.role in (ClueRole.REQUIRED, ClueRole.MISLEADING, ClueRole.DEBUNK)
+    ]
+    for clue in rng.sample(hideable, min(p.hidden_clues, len(hideable))):
+        # Not the person the clue is about: nobody points at evidence against themselves.
+        about = next((h.target for h in herrings if h.slot == clue.about), None)
+        givers = [c for c in non_killers if c != about]
+        if not givers:
+            continue
+        fewest = min(len([i for i in items if i.owner == g]) for g in givers)
+        giver = rng.choice([g for g in givers if len([i for i in items if i.owner == g]) == fewest])
+        items.append(
+            ItemSlot(
+                f"{giver}_lead_{clue.slot}",
+                giver,
+                ItemRole.LEAD,
+                Disclosure.GUARDED,
+                threshold(by_slot[giver].lever, p.gate - 0.15),
+                unlocks=clue.slot,
+            )
+        )
 
     return Blueprint(p, chars, clues, items, herrings)

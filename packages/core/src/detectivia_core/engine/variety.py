@@ -163,8 +163,40 @@ def repeated_reply(reply: str, recent: Sequence[str]) -> str | None:
     return None
 
 
-def fallback_choice(action: NPCAction, rng: random.Random, avoid: Sequence[str] = ()) -> str:
-    pool = _FALLBACKS.get(action, _FALLBACKS[NPCAction.ANSWER])
+_FALLBACKS_ES: dict[NPCAction, tuple[str, ...]] = {
+    NPCAction.REFUSE: (
+        "No tengo nada más que decirle.",
+        "No. Esta noche no respondo a más preguntas.",
+        "No diré una palabra más sin un abogado delante.",
+        "Déjeme en paz. Por favor.",
+    ),
+    NPCAction.SUSPICIOUS: (
+        "¿Por qué quiere saber eso exactamente?",
+        "¿Qué está insinuando, detective?",
+        "No veo qué tiene que ver eso con nada.",
+        "¿Quién le ha dicho que me pregunte eso?",
+    ),
+    NPCAction.DEFLECT: (
+        "Preferiría no hablar de eso.",
+        "No lo recuerdo. Ha sido una noche muy larga.",
+        "¿Podemos hablar de otra cosa?",
+        "En eso no puedo ayudarle.",
+    ),
+    NPCAction.ANSWER: (
+        "No sé qué más puedo contarle.",
+        "Le he dicho todo lo que se me ocurre.",
+        "No estoy seguro de entender lo que me pregunta.",
+    ),
+}
+# The lines a character falls back on, per language of the case; English otherwise.
+_FALLBACKS_BY_LANGUAGE = {"en": _FALLBACKS, "es": _FALLBACKS_ES}
+
+
+def fallback_choice(
+    action: NPCAction, rng: random.Random, avoid: Sequence[str] = (), language: str = "en"
+) -> str:
+    lines = _FALLBACKS_BY_LANGUAGE.get(language.split("-")[0].lower(), _FALLBACKS)
+    pool = lines.get(action, lines[NPCAction.ANSWER])
     fresh = [line for line in pool if line not in avoid] or list(pool)
     return rng.choice(fresh)
 

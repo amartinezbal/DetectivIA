@@ -330,6 +330,17 @@
           "default": null,
           "title": "Location"
         },
+        "unlocked_by": {
+          "description": "Knowledge item ids. If set, searching the location finds this clue only after a character has revealed one of them (a lead: 'look behind the casks'). They must be guarded or secret items: what is volunteered is not recorded. Empty: any search of the location finds it.",
+          "items": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z0-9][a-z0-9_\\-]*$",
+            "type": "string"
+          },
+          "title": "Unlocked By",
+          "type": "array"
+        },
         "implicates": {
           "items": {
             "maxLength": 64,

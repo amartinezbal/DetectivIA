@@ -24,6 +24,19 @@
       "title": "InputMode",
       "type": "string"
     },
+    "NPCAction": {
+      "description": "What the policy decided the NPC does this turn; the LLM only voices it.",
+      "enum": [
+        "answer",
+        "reveal",
+        "deflect",
+        "lie",
+        "refuse",
+        "suspicious"
+      ],
+      "title": "NPCAction",
+      "type": "string"
+    },
     "PlayerAction": {
       "additionalProperties": false,
       "description": "What the player did this turn, before interpretation.",
@@ -169,6 +182,10 @@
     "delta": {
       "$ref": "#/$defs/StateDelta"
     },
+    "npc_action": {
+      "$ref": "#/$defs/NPCAction",
+      "default": "answer"
+    },
     "npc_reply": {
       "title": "Npc Reply",
       "type": "string"
@@ -195,6 +212,21 @@
         "type": "string"
       },
       "title": "Lied About Item Ids",
+      "type": "array"
+    },
+    "leak_detected": {
+      "default": false,
+      "title": "Leak Detected",
+      "type": "boolean"
+    },
+    "leaked_item_ids": {
+      "items": {
+        "maxLength": 64,
+        "minLength": 1,
+        "pattern": "^[a-z0-9][a-z0-9_\\-]*$",
+        "type": "string"
+      },
+      "title": "Leaked Item Ids",
       "type": "array"
     },
     "created_at": {

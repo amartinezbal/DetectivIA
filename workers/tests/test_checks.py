@@ -439,3 +439,94 @@ def test_evidence_that_has_someone_in_the_wrong_room_is_put_right() -> None:
     )
     fine = "Camera footage from the cellar showing Elias Marsh at 22:30."
     assert without_misplaced_rooms(sch, fine, rooms, names) == fine
+
+
+async def test_moments_the_plan_does_not_have_are_dropped_from_the_timeline() -> None:
+    first = await a_case(HARD)
+    llm = ScriptedLLM()
+    scripted = llm._BeatsOut
+
+    def generous(text: str):
+        out = scripted(text)
+        extra = {"key": "discovery", "description": "The body is found by the whole house."}
+        return {"events": [*out["events"], extra, dict(out["events"][0])]}
+
+    llm._BeatsOut = generous  # type: ignore[method-assign]
+    result = await CaseGenerator(llm, None).generate(CaseSpec(knobs=HARD))
+    assert result.accepted and result.case is not None and result.report.llm_retries == 0
+    assert [e.description for e in result.case.timeline] == [e.description for e in first.timeline]
+
+
+# --- clues that need a lead ------------------------------------------------------------
+
+
+def leads_of(case: Case) -> dict[str, str]:
+    """clue id -> what the character says that points the detective to it."""
+    said = {i.id: i.content for c in case.characters for i in c.items()}
+    return {clue.id: said[clue.unlocked_by[0]] for clue in case.clues if clue.unlocked_by}
+
+
+async def test_the_leads_knob_hides_clues_until_someone_points_at_them() -> None:
+    names = list(KNOB_NAMES)
+    none = [0.5] * len(names)
+    none[names.index("leads")] = 0.0
+    assert leads_of(await a_case(Knobs.from_vector(none))) == {}
+
+    case = await a_case(HARD)
+    leads = leads_of(case)
+    assert len(leads) == 3
+    for clue_id, said in leads.items():
+        clue = case.clue(clue_id)
+        # Found by searching, and the lead names the room to search.
+        assert clue.location and clue.location in said
+        # Nobody points at evidence against themselves, and the killer points at nothing.
+        giver = next(c for c in case.characters if clue.unlocked_by[0] in {i.id for i in c.items()})
+        assert giver.id not in clue.implicates and giver.id != case.truth.killer_id
+
+
+async def test_a_lead_that_forgets_the_room_gets_it_from_code() -> None:
+    llm = ScriptedLLM()
+    scripted = llm._KnowledgeOut
+
+    def vague(text: str):
+        out = scripted(text)
+        for item in out["items"]:
+            if "_lead_" in item["slot"]:
+                item["content"], item["topics"] = (
+                    "I noticed something odd that morning.",
+                    ["odd", "morning"],
+                )
+        return out
+
+    llm._KnowledgeOut = vague  # type: ignore[method-assign]
+    result = await CaseGenerator(llm, None).generate(CaseSpec(knobs=HARD))
+    assert result.accepted and result.case is not None
+    for clue_id, said in leads_of(result.case).items():
+        place = result.case.clue(clue_id).location
+        assert place and f"look in the {place}" in said
+
+
+def test_a_learner_saved_before_a_knob_existed_still_loads(tmp_path) -> None:
+    from detectivia_workers.casegen.difficulty import DifficultyLearner
+
+    old = {
+        "knobs": {"suspects": 0.4},
+        "weights": {name: 0.2 for name in KNOB_NAMES if name != "leads"},
+        "bias": 0.9,
+        "history": [{"case_id": "x", "knobs": {"suspects": 0.4}, "performance": 0.8}],
+    }
+    path = tmp_path / "state.json"
+    path.write_text(json.dumps(old), "utf-8")
+    learner = DifficultyLearner.load(path)
+    assert learner.state.weights["leads"] == 0.15
+    learner.update("y", learner.state.knobs, 0.9)
+
+
+async def test_what_code_writes_itself_is_in_the_language_of_the_case() -> None:
+    result = await CaseGenerator(ScriptedLLM(), None).generate(CaseSpec(knobs=HARD, language="es"))
+    assert result.accepted and result.case is not None
+    case = result.case
+    assert {c.voice.language for c in case.characters} == {"es"}
+    confession = next(c for c in case.clues if c.establishes and "identity" in c.establishes)
+    assert confession.name.startswith("Confesión de") and "admite" in confession.description
+    assert "aparece sin vida" in case.timeline[-1].description

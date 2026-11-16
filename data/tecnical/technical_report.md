@@ -29,10 +29,10 @@ Long-term plan: start on API or local models, then train and serve our own model
 | LLM provider layer | Done: `anthropic`, `openai`(-compatible), `vllm`, `ollama`, `fake`; per-role profiles. |
 | Core game loop | Done and playable in the terminal (`uv run detectivia-play`). |
 | Local models | On Ollama, RTX 3060 (see §3): mistral-nemo for characters, classifier, judge and case writer; qwen3:14b (thinking off) for the case checker. One loaded at a time. |
-| Tests | 172 passing (fake LLMs, ~4 s): 112 core and backend + 60 case generator. Ruff + strict mypy clean. |
-| Backend API | Skeleton only: `/health`, `/cases`. The game loop is not exposed over HTTP yet. |
+| Tests | 187 passing (fake LLMs, ~6 s): 118 core, 4 backend, 65 case generator. Ruff + strict mypy clean. |
+| Backend API | Done for one local player: menu of cases, writing a new case, and a whole game over HTTP (§7c). Games live in memory; no accounts. |
 | Workers | `check_case` and `generate_case` jobs (arq/Redis); the case generator lives here. |
-| Frontend | Skeleton: Vite + React page listing cases. |
+| Frontend | Playable: a menu (pick a case or have one written) and the game screen (§7c). Typed only; no voice yet. |
 | Training / RL | Case-structure difficulty is learned from play (§7b). NPC `StrategyPatch` RL and fine-tuning not started. |
 | Voice (STT/TTS) | Not started. `VoiceProfile` exists on characters. |
 | Case generation by LLM | Done: `detectivia-casegen` (generator + checker + adaptive difficulty), on the local models. See §7b and `comparisson.md`. |
@@ -101,7 +101,9 @@ motive, means, opportunity, full narrative), `timeline` (auto-sorted), `clues`,
 motive/means/opportunity).
 
 - `Clue`: kind, optional `location` (searchable) or obtainable only from a character,
-  `implicates`/`exonerates`, `establishes` (motive, means, opportunity, identity,
+  optional `unlocked_by` (knowledge item ids: a *lead*; the clue is found by searching its
+  location only after a character has revealed one of them, so some searching depends on
+  what people tell the detective), `implicates`/`exonerates`, `establishes` (motive, means, opportunity, identity,
   alibi_break), `is_critical`.
 - `RedHerring`: must list `debunked_by` clues, so every false lead is resolvable.
 
@@ -393,11 +395,12 @@ Use it before and after any change to the checker's prompts or model settings.
 
 ### 7b.2 Difficulty knobs and learning (`difficulty.py`)
 
-Hard limit: **at most 5 suspects** (`MAX_SUSPECTS`). Seven knobs in [0, 1], higher = harder:
+Hard limit: **at most 5 suspects** (`MAX_SUSPECTS`). Eight knobs in [0, 1], higher = harder:
 `suspects` (2–5), `red_herrings` (0–3), `testimony` (how many of the 3 key clues come from a
 character rather than a search), `gates` (thresholds 0.45–0.85), `chains` (0–2 levels of
 prerequisite reveals), `evidence_gating` (evidence instead of rapport / on top of it),
-`guardedness` (starting wariness, tactic susceptibility). `Case.difficulty` is their mean
+`guardedness` (starting wariness, tactic susceptibility), `leads` (0–3 searchable clues that
+stay hidden until a character says where to look). `Case.difficulty` is their mean
 mapped to 1–10.
 
 `DifficultyLearner` updates the knobs after each playthrough of a generated case:
@@ -462,6 +465,87 @@ Three versions, 12 single-attempt cases each on the same orders
   copy (about 220 s per check; qwen3:8b took about 30 s with the same result).
 
 
+### 7b.5 Leads: clues that need a conversation (2026-11-14)
+
+Before, every searchable clue was found by searching each room once at the start, so the
+search and the interrogations were two separate games. Now some clues need a lead.
+
+- **Rule (core).** `Clue.unlocked_by` lists knowledge items. `GameSession.search` finds
+  such a clue only once one of those items has been revealed by its character;
+  `GameSession.leads()` lists the places where something pointed out is still unfound, and
+  `TurnResult.new_leads` the places a turn has just opened. `reachable_clues` follows the
+  same rule, so a lead that needs the clue it points to is reported as unsolvable.
+- **A lead must be a guarded or secret item** (`lead_is_volunteered` otherwise). The engine
+  records only what a character decides to reveal; what is said freely is never recorded,
+  so it could never unlock anything while the static check would call the case solvable.
+- **Generator.** The `leads` knob hides up to 3 of the searchable required, misleading and
+  debunking clues. For each, the blueprint gives a non-killer (never the person the clue
+  is about) a guarded `LEAD` item with a plain trust or fear threshold, chosen after
+  everything else so the rest of the structure is unchanged. The writer is told which room
+  the lead points to; code checks the room is named and, if not, adds it and makes it a
+  topic. The scripted detective searches again whenever a lead opens.
+- **Shown to the player** as "New lead: the cellar is worth searching" in the terminal and
+  in the browser, where the place is also marked until it is searched.
+- Not yet measured on the real models (`bench`), and the hand-written reference case has
+  no hidden clue.
+
+## 7c. Playing in the browser (`backend`, `frontend`)
+
+Start with `./infra/web.sh` (API on 8000, page on http://localhost:5173) with Ollama
+running. The browser never calls a model: it talks to the API, which drives the same
+`GameSession` as the terminal game.
+
+**API (`backend/src/detectivia_backend`).**
+
+| Route | What it does |
+|---|---|
+| `GET /cases` | The menu: generated and hand-written cases, with suspects, origin and whether it was played |
+| `POST /generation`, `GET /generation` | Start writing a case in the background and ask how it is going (stage, attempt, seconds). One at a time; 3 attempts; the knobs come from the difficulty learner |
+| `POST /games` | Start a game on a case |
+| `GET /games/{id}` | The whole state of the game as the player may see it |
+| `POST /games/{id}/search` | Search a place |
+| `POST /games/{id}/talk` | Say something to a person, optionally showing evidence |
+| `POST /games/{id}/accuse` | End the game; the answer carries the score and, only now, the solution |
+| `POST /games/{id}/flag` | Mark a reply as making no sense |
+
+- `views.py` holds everything the browser may be sent, with `extra="forbid"`. No view
+  carries the truth, secrets or reveal conditions; `Solution` is filled only after the
+  accusation. `backend/tests/test_api.py` plays a whole game and checks that.
+- `games.py` keeps games in memory (lost when the server restarts) and writes each one to
+  `data/play/<time>_<id>.json` after every move: the conversations with what the engine
+  decided each turn (tactics, action, reveals, leak check), the evidence, the flags and
+  the result. This is the record to read when a game goes wrong, such as an unexpected
+  confession.
+- Finishing a generated case updates the difficulty learner, as the terminal game does.
+- `generation.py` runs the case generator as a task inside the API process, not through
+  arq/Redis, so the game runs with nothing but Ollama. The GPU holds one model: while a
+  case is written, characters answer slowly.
+
+**Page (`frontend/src`).** React, no other library. `Menu.tsx`: the list of cases and
+"Write a new case" with live progress. `Game.tsx`: people and places on the left, the
+conversation in the middle (trust, fear and suspicion shown as bars), the evidence on the
+right; evidence is shown to a person by pressing "Show" on it; the accusation and the
+verdict. On a phone the three columns become tabs. `api.ts` has the types, written by hand
+to match `views.py`. A reload returns to the game in progress (the id is kept in the
+browser, or in a link ending in `#game=<id>`).
+
+**Language (English and Spanish).** A switch on the menu and in the game sets the language
+of the page (`frontend/src/i18n.tsx`, every string in both languages; the choice is kept in
+the browser and starts from the browser's language). It is also the language a new case is
+written in (`POST /generation` takes `language`, passed to `CaseSpec.language`). A case
+keeps the language it was written in: its characters speak it (`voice.language`), the menu
+shows it on each card, and an English case can be played with the page in Spanish.
+The server sends data, not sentences, wherever the page has to word something (where a
+clue came from, harder or easier next case). The few texts code writes itself are in both
+languages: the confession clue, the discovery event and the fallback of a lead in the
+generator (`draft.say`), and the lines a character falls back on in the engine
+(`variety.fallback_choice`). **Not yet measured:** no Spanish case has been generated or
+played on the real models; the prompts and the checker's notes are in English and were
+tuned on English text.
+
+Not done: voice, portraits, several players at once (one GPU answers one turn at a time),
+accounts, and a debug view of the engine trace (it is in the saved record).
+
 ## 8. NPC variety and coherence
 
 Goal: NPCs shouldn't repeat themselves, but should stay true to their personality and state.
@@ -485,7 +569,7 @@ Goal: NPCs shouldn't repeat themselves, but should stay true to their personalit
   dropped from **0.65** to about **0.5–0.6**, with every reply keeping the same alibi facts
   in his own slang.
 
-## 9. Tests (`packages/core/tests`, 111; `backend/tests`, 1; `workers/tests`, 60)
+## 9. Tests (`packages/core/tests`, 118; `backend/tests`, 4; `workers/tests`, 65)
 
 | File | Covers |
 |---|---|
@@ -544,7 +628,7 @@ every bug in §10 passed the fake-LLM tests.
 | Case generator on local models | No paid APIs for now | A stronger API model as generator |
 | Times, places and presence fixed by a code-built schedule; the LLM writes what happens | Both rejected cases in the first sample were whereabouts contradictions the model re-created on every repair | Asking the model to keep its own timeline consistent; more repair rounds |
 | Checker gives a verdict per text, with verified quotes | Small reviewers default to "no problems" and hallucinate findings | An open "list the problems" review |
-| Difficulty as 7 learned knobs, only the suspect cap (5) fixed | Difficulty should follow the player, not be hand-set | Fixed difficulty tiers |
+| Difficulty as 8 learned knobs, only the suspect cap (5) fixed | Difficulty should follow the player, not be hand-set | Fixed difficulty tiers |
 | Tiny online learner (linear player model) for the knobs | A handful of plays per player; must adapt fast and be inspectable | Deep RL (far too little data) |
 
 ## 12. Known issues and limitations
@@ -606,6 +690,7 @@ every bug in §10 passed the fake-LLM tests.
 
 ```bash
 ./infra/ollama/serve.sh                       # start the local LLM (keep running)
+./infra/web.sh                                # play in the browser: http://localhost:5173
 uv run detectivia-play --debug                # play with the engine trace
 uv run detectivia-casegen generate            # write a new case at the learned difficulty (4-10 min)
 uv run detectivia-casegen bench -n 12 --random-knobs --seed 1 --name X   # acceptance rate
@@ -613,7 +698,7 @@ uv run detectivia-casegen eval-checker DIR --clean --name X   # what the checker
 uv run detectivia-casegen play                # play the next generated case; tunes the difficulty
 uv run detectivia-casegen play --pick         # choose a case from a list (or: play <part of the title>)
 uv run detectivia-casegen status              # learned knobs and play history
-uv run pytest                                 # 172 tests, ~4 s, no LLM needed
+uv run pytest                                 # 187 tests, ~4 s, no LLM needed
 uv run ruff check . && uv run mypy packages/core/src backend/src workers/src
 uv run python -m detectivia_core.schemas frontend/src/generated/schemas   # export schemas
 docker compose up --build                     # full stack (backend/worker/frontend/redis/postgres)

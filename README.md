@@ -96,7 +96,7 @@ cp .env.example .env              # set DETECTIVIA_LLM__PROVIDER=fake to run wit
 uv sync --all-packages            # Python workspace
 uv run pytest                     # tests
 uv run ruff check . && uv run mypy packages/core/src backend/src workers/src
-(cd frontend && pnpm install && pnpm dev)
+./infra/web.sh                    # the game in the browser (needs ./infra/ollama/serve.sh)
 
 docker compose up --build                 # full stack
 docker compose --profile gpu up --build   # plus a vLLM server

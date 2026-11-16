@@ -128,14 +128,22 @@ class ScriptedLLM(FakeProvider):
         section = text.split("items: one entry per slot")[1]
         slots = re.findall(r"^- ([sw]\d+_\w+) \(", section, re.M)
         again = " As I said." if REVIEWED in text else ""
+        # A lead names the place it sends the detective to.
+        leads = dict(
+            re.findall(
+                r"^- (\w+) \(held back at first\): A LEAD\. .+? that (\w+) is worth", section, re.M
+            )
+        )
         return {
             "alibi_claimed": "I was in my room reading all evening.",
             "alibi_actual": "I was somewhere else entirely, not where I said.",
             "items": [
                 {
                     "slot": slot,
-                    "content": f"I can tell you about the {slot.split('_')[-1]} business that evening.{again}",
-                    "topics": ["evening", slot.split("_")[-1], "cellar"],
+                    "content": f"I noticed something odd in the {leads[slot]} that morning.{again}"
+                    if slot in leads
+                    else f"I can tell you about the {slot.split('_')[-1]} business that evening.{again}",
+                    "topics": ["evening", slot.split("_")[-1], leads.get(slot, "cellar")],
                     "why_hidden": "It looks bad.",
                     "cover_story": "Nothing happened, I assure you.",
                 }

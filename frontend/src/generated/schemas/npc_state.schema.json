@@ -271,10 +271,22 @@
       "title": "Bluffs Detected",
       "type": "integer"
     },
-    "shut_down": {
-      "default": false,
-      "title": "Shut Down",
-      "type": "boolean"
+    "lied_item_ids": {
+      "items": {
+        "maxLength": 64,
+        "minLength": 1,
+        "pattern": "^[a-z0-9][a-z0-9_\\-]*$",
+        "type": "string"
+      },
+      "title": "Lied Item Ids",
+      "type": "array",
+      "uniqueItems": true
+    },
+    "shutdown_turns_left": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Shutdown Turns Left",
+      "type": "integer"
     },
     "patched_strategies": {
       "items": {

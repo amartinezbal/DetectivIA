@@ -189,6 +189,8 @@ class TerminalGame:
         )
         for clue in result.new_clues:
             print(green(f"New evidence [{clue.id}] {clue.name}: ") + clue.description)
+        for place in result.new_leads:
+            print(green(f"New lead: the {place.replace('_', ' ')} is worth searching now."))
         if self.debug:
             self.trace(result)
 

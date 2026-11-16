@@ -259,7 +259,10 @@ def clean_reply(text: str) -> str:
 
 
 def fallback_line(
-    decision: NPCDecision, rng: random.Random | None = None, avoid: Sequence[str] = ()
+    decision: NPCDecision,
+    rng: random.Random | None = None,
+    avoid: Sequence[str] = (),
+    language: str = "en",
 ) -> str:
     """Safe, rule-built reply used when the LLM keeps leaking or is unavailable. Varied, and
     avoids lines in ``avoid`` (the NPC's recent replies)."""
@@ -267,4 +270,4 @@ def fallback_line(
     parts += [s.cover_story for s in decision.lie if s.cover_story]
     if parts:
         return " ".join(parts)
-    return fallback_choice(decision.action, rng or random.Random(), avoid)
+    return fallback_choice(decision.action, rng or random.Random(), avoid, language)

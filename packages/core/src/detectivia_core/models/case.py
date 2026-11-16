@@ -87,6 +87,13 @@ class Clue(DomainModel):
     kind: ClueKind
     # Where it can be found by searching. None = only obtainable from a character.
     location: str | None = None
+    unlocked_by: list[Identifier] = Field(
+        default_factory=list,
+        description="Knowledge item ids. If set, searching the location finds this clue only "
+        "after a character has revealed one of them (a lead: 'look behind the casks'). "
+        "They must be guarded or secret items: what is volunteered is not recorded. "
+        "Empty: any search of the location finds it.",
+    )
     implicates: list[Identifier] = Field(default_factory=list)
     exonerates: list[Identifier] = Field(default_factory=list)
     establishes: list[TruthAspect] = Field(default_factory=list)

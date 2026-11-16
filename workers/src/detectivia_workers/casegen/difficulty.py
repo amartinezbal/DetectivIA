@@ -14,7 +14,7 @@ performance settles around a target (challenging, but winnable):
 2. After a playthrough it moves the knobs up (player did better than the target) or down
    (worse), and moves most the knobs the model says matter most.
 
-It is deliberately tiny (seven numbers, a handful of plays to adapt). Its state is one
+It is deliberately tiny (eight numbers, a handful of plays to adapt). Its state is one
 JSON file, so the backend can keep one per player later.
 """
 
@@ -24,7 +24,7 @@ import random
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 MAX_SUSPECTS = 5
 MIN_SUSPECTS = 2
@@ -38,7 +38,9 @@ KNOB_NAMES: tuple[str, ...] = (
     "chains",
     "evidence_gating",
     "guardedness",
+    "leads",
 )
+MAX_HIDDEN_CLUES = 3
 
 
 class Knobs(BaseModel):
@@ -72,6 +74,14 @@ class Knobs(BaseModel):
         default=0.25, ge=0, le=1, description="How wary characters start and how little they bend."
     )
 
+    leads: float = Field(
+        default=0.25,
+        ge=0,
+        le=1,
+        description="How many of the clues found by searching stay hidden until a character "
+        "tells the detective where to look.",
+    )
+
     def vector(self) -> list[float]:
         return [float(getattr(self, name)) for name in KNOB_NAMES]
 
@@ -100,6 +110,9 @@ class DifficultyParams(BaseModel):
     chain_depth: int = Field(ge=0, le=2)
     evidence_mode: EvidenceMode
     guardedness: float = Field(ge=0, le=1)
+    hidden_clues: int = Field(
+        default=0, ge=0, le=MAX_HIDDEN_CLUES, description="Clues that need a lead; at most."
+    )
     level: int = Field(ge=1, le=10, description="Written to Case.difficulty.")
 
 
@@ -128,6 +141,7 @@ def resolve(knobs: Knobs, max_suspects: int = MAX_SUSPECTS) -> DifficultyParams:
         chain_depth=_steps(knobs.chains, 2),
         evidence_mode=mode,
         guardedness=knobs.guardedness,
+        hidden_clues=_steps(knobs.leads, MAX_HIDDEN_CLUES),
         level=1 + _steps(knobs.mean(), 9),
     )
 
@@ -175,6 +189,13 @@ class LearnerState(BaseModel):
     weights: dict[str, float] = Field(default_factory=lambda: dict.fromkeys(KNOB_NAMES, 0.15))
     bias: float = 0.9
     history: list[PlayRecord] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _every_knob_has_a_weight(self) -> LearnerState:
+        """A state saved before a knob existed gets that knob's starting weight."""
+        for name in KNOB_NAMES:
+            self.weights.setdefault(name, 0.15)
+        return self
 
 
 class DifficultyLearner:
