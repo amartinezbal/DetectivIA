@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 
 from detectivia_core.engine import Accusation, GameError
 from detectivia_core.llm import LLMError, close_all, get_settings
@@ -33,7 +35,22 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     await close_all()
 
 
+def cors_origins(value: str | None = None) -> list[str]:
+    """Web pages on other sites that may call the API, from ``DETECTIVIA_CORS_ORIGINS``
+    (comma-separated, e.g. ``https://detectivia.pages.dev``). Empty locally: there the page
+    reaches the API through the Vite proxy, on its own origin."""
+    raw = os.environ.get("DETECTIVIA_CORS_ORIGINS", "") if value is None else value
+    return [o.strip().rstrip("/") for o in raw.split(",") if o.strip()]
+
+
 app = FastAPI(title="DetectivIA", version="0.2.0", lifespan=lifespan)
+if origins := cors_origins():
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=origins,
+        allow_methods=["GET", "POST"],
+        allow_headers=["Content-Type"],
+    )
 
 paths = Paths.default()
 games = Games(paths)

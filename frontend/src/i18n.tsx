@@ -156,6 +156,11 @@ const en = {
   mood_smug: "smug",
 
   serverDown: "The game server is not answering. Is it running?",
+  pausedTitle: "The game is paused",
+  pausedBody:
+    "The free credits that keep the detectives' server running are used up for now. Please come back later.",
+  pausedRetry: "Try again",
+  pausedChecking: "Checking…",
 
   // ways to open a conversation; said in the language of the case
   startersTitle: "Not sure how to begin? Try one of these:",
@@ -308,6 +313,11 @@ const es: Record<Key, string> = {
   mood_smug: "satisfecho",
 
   serverDown: "El servidor del juego no responde. ¿Está en marcha?",
+  pausedTitle: "El juego está en pausa",
+  pausedBody:
+    "Se han agotado por ahora los créditos gratuitos que mantienen el servidor en marcha. Vuelve a intentarlo más tarde.",
+  pausedRetry: "Reintentar",
+  pausedChecking: "Comprobando…",
 
   startersTitle: "¿No sabes cómo empezar? Prueba con una de estas:",
   starter_alibi: "¿Dónde estaba usted cuando murió {victim}?",

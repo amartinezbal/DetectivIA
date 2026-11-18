@@ -543,7 +543,7 @@ generator (`draft.say`), and the lines a character falls back on in the engine
 played on the real models; the prompts and the checker's notes are in English and were
 tuned on English text.
 
-Not done: voice, portraits, several players at once (one GPU answers one turn at a time),
+Not done: voice, portraits, per-player state (on Modal, friends share one GPU, §7d),
 accounts, and a debug view of the engine trace (it is in the saved record).
 
 ## 8. NPC variety and coherence
@@ -568,6 +568,32 @@ Goal: NPCs shouldn't repeat themselves, but should stay true to their personalit
 - Measured on qwen3 (Thomas asked the same question 4×): maximum pairwise word similarity
   dropped from **0.65** to about **0.5–0.6**, with every reply keeping the same alibi facts
   in his own slang.
+
+## 7d. Hosting for friends: Modal + Cloudflare Pages (2026-11-18)
+
+`infra/modal/deploy.py` runs the API and Ollama in one Modal container on a T4 (16 GB):
+`max_containers=1`, `scaledown_window=300`, `@modal.concurrent(max_inputs=32)`, so every
+player shares one GPU; Ollama answers up to 4 requests together (`OLLAMA_NUM_PARALLEL`).
+mistral-nemo (7 GB) and qwen3:14b (9 GB, only while a case is written) take turns, one
+loaded at a time, as locally. Settings mirror `infra/ollama/serve.sh` and `.env.example`.
+
+- **Model loading:** `@modal.enter` starts `ollama serve`, pulls any model missing from the
+  `detectivia-ollama` Volume (normally done once beforehand by `pull_models`, on CPU), and
+  loads mistral-nemo with the app's `num_ctx` so the first turn does not reload it.
+  `OLLAMA_KEEP_ALIVE=-1` keeps it for the container's life.
+- **Data:** `DETECTIVIA_DATA_DIR=/data`, the `detectivia-data` Volume: generated cases, the
+  `play/` records and the difficulty learner survive scale-down. The cases in `data/cases`
+  are copied into it at start when missing. Games themselves are in memory and end when
+  the container scales down (5 idle minutes); the page then gets a 404 and returns to the
+  menu.
+- **Page:** built separately (`VITE_API_URL` = the Modal URL) and served as static files.
+  The API allows it with CORS from `DETECTIVIA_CORS_ORIGINS` (comma-separated; unset
+  locally, where the Vite proxy keeps the page on the API's origin).
+- **Outage:** `api.ts` reports an unreachable server (fetch fails; Modal's own error
+  pages carry no CORS headers, so they fail too) or a 5xx to `App.tsx`, which covers the
+  page with "the game is paused, free credits are used up" and a retry against `/health`.
+  4xx answers are game errors and are left to the screens. Locally the same notice shows
+  when the API or Ollama is down, with the server's message under it.
 
 ## 9. Tests (`packages/core/tests`, 118; `backend/tests`, 4; `workers/tests`, 65)
 
@@ -662,6 +688,11 @@ every bug in §10 passed the fake-LLM tests.
 - **Generated cases are consistent, not clever:** the checker catches plain contradictions
   (wrong person, time, place, spoilers), not plot holes such as a body found in a different
   room from the murder with nobody moving it. Read a case before giving it to other players.
+- **Hosted (Modal), not yet deployed:** the definition loads, but the image build, T4
+  latency with several players and cold-start time are unmeasured. All players share one
+  difficulty learner and see each other's generated cases; games end after 5 idle
+  minutes; a request longer than 150 s (a cold start that has to pull models) gets
+  Modal's redirect and shows as the paused notice.
 - **The difficulty learner is tested only in simulation**; its step sizes (§7b.2) have not
   been tuned on real play yet.
 
@@ -691,6 +722,8 @@ every bug in §10 passed the fake-LLM tests.
 ```bash
 ./infra/ollama/serve.sh                       # start the local LLM (keep running)
 ./infra/web.sh                                # play in the browser: http://localhost:5173
+uvx modal run infra/modal/deploy.py::pull_models   # hosting: models into the Volume, once
+DETECTIVIA_CORS_ORIGINS=https://<site>.pages.dev uvx modal deploy infra/modal/deploy.py
 uv run detectivia-play --debug                # play with the engine trace
 uv run detectivia-casegen generate            # write a new case at the learned difficulty (4-10 min)
 uv run detectivia-casegen bench -n 12 --random-knobs --seed 1 --name X   # acceptance rate

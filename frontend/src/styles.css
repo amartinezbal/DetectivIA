@@ -852,3 +852,25 @@ dd {
     width: 100%;
   }
 }
+
+/* The server is unreachable or failing: covers the page until it answers again. */
+.paused {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  background: color-mix(in srgb, var(--bg) 85%, transparent);
+}
+
+.paused .panel {
+  max-width: 28rem;
+  padding: 1.25rem;
+  text-align: center;
+}
+
+.paused .small {
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}

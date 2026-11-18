@@ -147,3 +147,11 @@ def test_a_lead_shows_on_the_place_it_points_to(tmp_path, monkeypatch) -> None:
     out = client.post(f"/games/{gid}/search", json={"place": "conservatory"}).json()
     assert [c["id"] for c in out["found"]] == ["arsenic_vial"]
     assert place(out["game"])["lead"] is False
+
+
+def test_cors_origins_come_from_a_comma_separated_list() -> None:
+    assert main.cors_origins("") == []
+    assert main.cors_origins(" https://a.pages.dev/ , https://b.example ,") == [
+        "https://a.pages.dev",
+        "https://b.example",
+    ]

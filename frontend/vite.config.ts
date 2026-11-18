@@ -10,7 +10,12 @@ export default defineConfig({
     host: true,
     port: 5173,
     proxy: {
-      "/api": { target: backend, rewrite: (path) => path.replace(/^\/api/, "") },
+      // changeOrigin: a remote backend (VITE_BACKEND_URL=https://...modal.run) routes by Host.
+      "/api": {
+        target: backend,
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/api/, ""),
+      },
     },
   },
 });

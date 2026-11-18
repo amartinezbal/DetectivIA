@@ -115,6 +115,34 @@ export interface Generation {
   message: string | null;
 }
 
+// Where the API is. Locally the Vite dev server proxies /api to the backend; a page hosted
+// on its own (Cloudflare Pages...) is built with VITE_API_URL set to the backend's address.
+const API_URL = (import.meta.env.VITE_API_URL || "/api").replace(/\/+$/, "");
+
+// Whether the server is down: unreachable, or failing with a 5xx. The page then shows that
+// the game is paused instead of the screen behind it. A 4xx is a game error, not an outage.
+export interface Outage {
+  status: number;
+  detail: string;
+}
+
+let outage: Outage | null = null;
+const watchers = new Set<(o: Outage | null) => void>();
+
+function report(o: Outage | null): void {
+  if (o === null && outage === null) return;
+  outage = o;
+  watchers.forEach((w) => w(o));
+}
+
+export function watchOutage(watcher: (o: Outage | null) => void): () => void {
+  watchers.add(watcher);
+  watcher(outage);
+  return () => {
+    watchers.delete(watcher);
+  };
+}
+
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -127,12 +155,13 @@ export class ApiError extends Error {
 async function call<T>(path: string, body?: unknown): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(`/api${path}`, {
+    response = await fetch(`${API_URL}${path}`, {
       method: body === undefined ? "GET" : "POST",
       headers: body === undefined ? undefined : { "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
+    report({ status: 0, detail: "" });
     throw new ApiError(0, "");
   }
   if (!response.ok) {
@@ -146,12 +175,15 @@ async function call<T>(path: string, body?: unknown): Promise<T> {
     if (response.status >= 500 && response.status !== 503 && !detail) {
       detail = "The game server failed.";
     }
+    if (response.status >= 500) report({ status: response.status, detail });
     throw new ApiError(response.status, detail);
   }
+  report(null);
   return (await response.json()) as T;
 }
 
 export const api = {
+  health: () => call<{ status: string }>("/health"),
   cases: () => call<CaseCard[]>("/cases"),
   generation: () => call<Generation | null>("/generation"),
   generate: (theme: string, language: string) =>
