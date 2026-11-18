@@ -59,8 +59,8 @@ class LLMConfig(BaseModel):
     # Hybrid-reasoning open models (qwen3, deepseek-r1...): False turns thinking off for
     # faster replies. None = model default. Claude is controlled with `effort` instead.
     thinking: bool | None = None
-    # Ollama only. Thoughts count as generated tokens: this much is allowed on top of
-    # max_tokens when thinking is on.
+    # Ollama and vLLM. Thoughts count as generated tokens: this much is allowed on top of
+    # max_tokens when thinking is on (thinking=True; not when it is left to the model).
     thinking_tokens: int = Field(default=2048, ge=0)
     # Ollama only: context window in tokens. None = the server's (OLLAMA_CONTEXT_LENGTH).
     # A prompt that does not fit is cut silently by Ollama; the provider warns.

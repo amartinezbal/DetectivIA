@@ -168,15 +168,16 @@ class CaseGenerator:
     @classmethod
     def from_settings(cls, *, check: bool = True, **kwargs: object) -> CaseGenerator:
         """Writer and checker from the ``case_generator`` and ``case_checker`` profiles.
-        They must be different models: a model reviewing its own text shares its blind
-        spots. There is no single-model mode."""
+        A model reviewing its own text shares its blind spots, so a different checker is
+        preferred; the hosted setup uses one model for both on purpose (Qwen3.8-27B with
+        thinking, technical report §11), which is allowed with a warning. The Z3 checks
+        (``logic.py``) do not depend on either model."""
         writer = get_llm(PROFILE_CASE_GENERATOR)
         checker = get_llm(PROFILE_CASE_CHECKER) if check else None
         if checker and checker.model == writer.model:
-            raise LLMError(
-                f"the case writer and the case checker are both {writer.model!r}; set a "
-                f'different model for the checker, e.g. DETECTIVIA_LLM_PROFILES=\'{{"case_checker": '
-                f'{{"model": "qwen3:14b", "thinking": false}}}}\''
+            logger.warning(
+                "the case writer and the case checker are both %r: it reviews its own text",
+                writer.model,
             )
         return cls(writer, checker, **kwargs)  # type: ignore[arg-type]
 

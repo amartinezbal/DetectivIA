@@ -70,10 +70,15 @@ class OpenAICompatibleProvider(LLMProvider):
         if system:
             messages.append({"role": "system", "content": system})
         messages += [m.model_dump() for m in to_messages(prompt)]
+        limit = max_tokens or self.config.max_tokens
+        if self.config.thinking and self.config.provider == "vllm":
+            # vLLM counts the thoughts in max_tokens too; without this a short answer's
+            # budget is spent thinking and the reply comes back empty.
+            limit += self.config.thinking_tokens
         params: dict[str, Any] = {
             "model": self.config.model,
             "messages": messages,
-            self._max_tokens_key: max_tokens or self.config.max_tokens,
+            self._max_tokens_key: limit,
         }
         temp = temperature if temperature is not None else self.config.temperature
         if temp is not None:

@@ -3,7 +3,8 @@
 ``Case`` validation already guarantees references and solvability. On top of that:
 
 - ``lint``: generator-specific rules in code (suspect cap, evidence the player can name,
-  topics that make reveals reachable in conversation).
+  topics that make reveals reachable in conversation), and the Z3 checks of ``logic.py``
+  (a possible timeline, exactly one suspect the obtainable clues can convict).
 - ``text_findings``: what code can read in the texts themselves: clock times that are not
   moments of the timeline, and people placed in a room the timeline does not have them in.
 - ``LLMChecker``: what code cannot read, in narrow questions: does public text give the
@@ -35,6 +36,7 @@ from detectivia_core.llm import LLMError, LLMProvider
 from detectivia_core.models import Case, Character, CharacterRole, Disclosure, TruthAspect
 
 from .difficulty import MAX_SUSPECTS
+from .logic import logic_check
 from .schedule import Schedule, misplaced, misplaced_rooms, unknown_times
 from .stages import StageError, Stats, ask
 
@@ -116,7 +118,8 @@ def lint(case: Case, max_suspects: int = MAX_SUSPECTS) -> tuple[list[str], list[
             if len(item.topics) < 2:
                 warnings.append(f"{ch.id}/{item.id}: fewer than two topics; hard to bring up")
     errors += two_places(case)
-    return errors, warnings
+    logic_errors, logic_warnings = logic_check(case)  # Z3: timeline and a unique killer
+    return [*errors, *logic_errors], [*warnings, *logic_warnings]
 
 
 def two_places(case: Case) -> list[str]:

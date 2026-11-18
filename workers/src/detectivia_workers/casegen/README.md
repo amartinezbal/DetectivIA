@@ -1,7 +1,8 @@
 # casegen: case generator, checker and adaptive difficulty
 
-Generates new murder cases with local LLMs on Ollama (mistral-nemo writes, qwen3:14b checks;
-no paid API), checks
+Generates new murder cases with self-hosted LLMs (hosted: Qwen3.8-27B on Modal writes and
+checks, with thinking; locally on Ollama: mistral-nemo writes, qwen3:14b checks; no paid
+API), checks
 them, and tunes their difficulty to the player from the results of each playthrough.
 
 ```bash
@@ -51,8 +52,11 @@ knobs -> blueprint -> premise -> schedule -> cast -> truth -> timeline -> clues
    remain; other room problems go on to the checker.
 4. **Assemble (`draft.py`).** Ids are derived from the invented names, slot references are
    substituted, and the strict `Case` model validates integrity and solvability.
-5. **Lint + playtest (code).** `checker.lint` applies generator rules (suspect cap, evidence
-   the player can name...). `checker.text_findings` reads the finished texts for clock
+5. **Lint + logic + playtest (code).** `checker.lint` applies generator rules (suspect cap,
+   evidence the player can name...) and the Z3 checks of `logic.py`: the timeline must be
+   possible (nobody in two places at once, the killer at the murder, truthful alibis with
+   their corroborators), and from the clues a player can obtain exactly one suspect may be
+   the culprit (a case only a confession settles gets a warning). `checker.text_findings` reads the finished texts for clock
    times and rooms that disagree with the timeline. `playtest.py` plays the case through
    the real engine with a scripted detective: it must obtain every reachable clue. Its
    turn count is the case's *par*.
@@ -147,9 +151,11 @@ are separate and not emitted here yet.
 
 ## Configuration
 
-The generator uses the `case_generator` LLM profile (mistral-nemo) and the checker
-`case_checker` (qwen3:14b, thinking off: measured three times faster for 2 of 42 fewer planted errors caught). They must be different models: the generator refuses
-to start otherwise, and stops with the `ollama pull` command if one is missing. Only one
+Hosted (Modal), both profiles are Qwen3.8-27B with thinking on (`infra/modal/deploy.py`);
+run casegen there with `uvx modal run infra/modal/deploy.py::casegen --args "..."`.
+Locally, the generator uses the `case_generator` LLM profile (mistral-nemo) and the checker
+`case_checker` (qwen3:14b, thinking off: measured three times faster for 2 of 42 fewer planted errors caught). A different checker model is preferred (the generator
+logs a warning when both are the same), and it stops with the `ollama pull` command if one is missing. Only one
 fits on the 12 GB GPU at a time, so the pipeline unloads one before using the other (about
 3 swaps and 12 s per case). The writer's temperature is the profile's plus a fixed offset
 per stage; token limits are set in code. A case takes about 8 minutes on the RTX 3060

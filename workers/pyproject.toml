@@ -6,6 +6,7 @@ requires-python = ">=3.11"
 dependencies = [
     "detectivia-core",
     "arq>=0.26",
+    "z3-solver>=4.13",
 ]
 
 [project.scripts]

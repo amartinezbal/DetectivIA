@@ -180,6 +180,19 @@ Runs automatically when a `Case` loads; errors abort loading, warnings are avail
   Every required clue must be reachable, and every red herring debunkable. This catches
   cycles such as "a clue unlocked only by showing that same clue".
 
+Logic checks with Z3 (`workers/.../casegen/logic.py`, run by `checker.lint`, so by the
+pipeline and `detectivia-casegen check`): (1) **timeline**: one location variable per
+character and moment; every event puts its participants and witnesses at its place, the
+killer is at the murder (the killer's last event with the victim before the body is
+found), the victim is in no event after being found, and a truthful alibi puts a
+character with each corroborator. Unsat: the core names the clashing events and alibis.
+(2) **unique killer**: from the obtainable clues only, a suspect can be guilty if no clue
+exonerates them and every aspect in `must_establish` is pinned on them by a clue that is
+not the misleading clue of a red herring the player can debunk; exactly one suspect is
+guilty. A model with someone else guilty is an error; one that needs the confession
+(`identity` clues) to exclude the others is a warning. Errors reject a generated case:
+text repair cannot fix structure. All seven cases in `data/cases` pass.
+
 ### 5.7 Reference case: `data/cases/ashcombe_manor.json`
 1920s manor, Lord Edmund poisoned. Four characters: the wife (secret: wanted a separation),
 the family doctor (the killer: embezzlement, then a confession), the nephew (red herring:
@@ -571,16 +584,33 @@ Goal: NPCs shouldn't repeat themselves, but should stay true to their personalit
 
 ## 7d. Hosting for friends: Modal + Cloudflare Pages (2026-11-18)
 
-`infra/modal/deploy.py` runs the API and Ollama in one Modal container on a T4 (16 GB):
+`infra/modal/deploy.py` runs the API and vLLM in one Modal container on an L40S (48 GB):
 `max_containers=1`, `scaledown_window=300`, `@modal.concurrent(max_inputs=32)`, so every
-player shares one GPU; Ollama answers up to 4 requests together (`OLLAMA_NUM_PARALLEL`).
-mistral-nemo (7 GB) and qwen3:14b (9 GB, only while a case is written) take turns, one
-loaded at a time, as locally. Settings mirror `infra/ollama/serve.sh` and `.env.example`.
+player shares one GPU and vLLM batches their requests (`--max-num-seqs 16`).
 
-- **Model loading:** `@modal.enter` starts `ollama serve`, pulls any model missing from the
-  `detectivia-ollama` Volume (normally done once beforehand by `pull_models`, on CPU), and
-  loads mistral-nemo with the app's `num_ctx` so the first turn does not reload it.
-  `OLLAMA_KEEP_ALIVE=-1` keeps it for the container's life.
+- **One model for every role:** Qwen3.8-27B, the official FP8 build
+  (`Qwen/Qwen3.8-27B-FP8`; FP8 runs natively on Ada). Thinking is set per role in
+  `DETECTIVIA_LLM_PROFILES`: off for `npc`, `classifier` and `judge` (latency; temperature
+  0.7 / top_p 0.8 for the voice, 0 for the other two), on for `case_generator` and
+  `case_checker` (temperature 1.0 / top_p 0.95, as the model card recommends, and 8192
+  thinking tokens on top of each call's `max_tokens`). The vLLM provider sends
+  `chat_template_kwargs.enable_thinking=false` when thinking is off; with
+  `--reasoning-parser qwen3` the thoughts never reach the reply text.
+- **vLLM next to the API, not behind its own endpoint:** Modal answers a web request
+  longer than 150 s with a redirect, and a thinking call of the case writer can be longer.
+  vLLM listens on 127.0.0.1:8001 inside the container; it has its own virtualenv
+  (`/opt/vllm`, pinned version) so its dependencies do not decide the app's. Flags:
+  `--language-model-only` (no vision tower: more KV cache), `--max-model-len 32768`,
+  `--kv-cache-dtype fp8`, `--enable-prefix-caching` (a character's persona is the same
+  prefix every turn). `DETECTIVIA_VLLM_ARGS` adds flags at deploy time (e.g. MTP
+  speculative decoding).
+- **Weights and start:** `download_model` (CPU) fills the `detectivia-hf` Volume once;
+  the server then starts offline from it. `@modal.enter` waits for vLLM's `/health`.
+  Compiled kernels are kept in `detectivia-vllm-cache`, so only the first start compiles.
+- **Casegen on the real model:** the local GPU (12 GB) cannot hold this model, so
+  `modal run infra/modal/deploy.py::casegen --args "bench -n 4"` (or `eval-checker ...`,
+  `generate ...`) runs `detectivia-casegen` in its own L40S container next to vLLM, with
+  results in the data Volume (`modal volume get detectivia-data casegen/bench`).
 - **Data:** `DETECTIVIA_DATA_DIR=/data`, the `detectivia-data` Volume: generated cases, the
   `play/` records and the difficulty learner survive scale-down. The cases in `data/cases`
   are copied into it at start when missing. Games themselves are in memory and end when
@@ -594,6 +624,9 @@ loaded at a time, as locally. Settings mirror `infra/ollama/serve.sh` and `.env.
   page with "the game is paused, free credits are used up" and a retry against `/health`.
   4xx answers are game errors and are left to the screens. Locally the same notice shows
   when the API or Ollama is down, with the server's message under it.
+- **If the characters are too slow for voice:** swap the `npc` profile to a mixture-of-
+  experts model (Qwen3.6-35B-A3B or Gemma 4 26B-A4B, ~3–4B active parameters). It does
+  not fit on the same L40S next to the 27B, so it would need a second vLLM server.
 
 ## 9. Tests (`packages/core/tests`, 118; `backend/tests`, 4; `workers/tests`, 65)
 
@@ -655,6 +688,8 @@ every bug in §10 passed the fake-LLM tests.
 | Times, places and presence fixed by a code-built schedule; the LLM writes what happens | Both rejected cases in the first sample were whereabouts contradictions the model re-created on every repair | Asking the model to keep its own timeline consistent; more repair rounds |
 | Checker gives a verdict per text, with verified quotes | Small reviewers default to "no problems" and hallucinate findings | An open "list the problems" review |
 | Difficulty as 8 learned knobs, only the suspect cap (5) fixed | Difficulty should follow the player, not be hand-set | Fixed difficulty tiers |
+| One model, Qwen3.8-27B FP8 on a Modal L40S, for every role; thinking on only for the case writer and checker (2026-11-18) | The owner's choice: a much stronger model than the local ones, one model on one GPU. Replaces the local pair for hosted play; reverses "a checker from another family" and "no thinking for the checker", which were measured on qwen3:14b and must be re-measured here (`eval-checker`) | Keeping mistral-nemo + qwen3:14b hosted on a T4 |
+| Z3 for the logic of a case (2026-11-18) | Timeline possibility and a single convictable suspect are logic, not language: a solver gives a proof or a named contradiction (unsat core); no LLM noise | Asking the checker LLM; hand-written graph checks |
 | Tiny online learner (linear player model) for the knobs | A handful of plays per player; must adapt fast and be inspectable | Deep RL (far too little data) |
 
 ## 12. Known issues and limitations
@@ -688,8 +723,11 @@ every bug in §10 passed the fake-LLM tests.
 - **Generated cases are consistent, not clever:** the checker catches plain contradictions
   (wrong person, time, place, spoilers), not plot holes such as a body found in a different
   room from the murder with nobody moving it. Read a case before giving it to other players.
-- **Hosted (Modal), not yet deployed:** the definition loads, but the image build, T4
-  latency with several players and cold-start time are unmeasured. All players share one
+- **Hosted (Modal) on Qwen3.8-27B is unmeasured:** turn latency, case-generation time
+  with thinking, cold start, and every prompt (they were tuned on mistral-nemo and
+  qwen3:14b) still have to be checked on the new model with `bench`, `eval-checker` and
+  play. Writer and checker are now the same model, so the checker reviews its own text
+  (§11). All players share one
   difficulty learner and see each other's generated cases; games end after 5 idle
   minutes; a request longer than 150 s (a cold start that has to pull models) gets
   Modal's redirect and shows as the paused notice.

@@ -35,3 +35,8 @@ testpaths = ["packages/core/tests", "backend/tests", "workers/tests"]
 python_version = "3.11"
 plugins = ["pydantic.mypy"]
 strict = true
+
+[[tool.mypy.overrides]]
+# z3-solver ships no type information.
+module = ["z3", "z3.*"]
+ignore_missing_imports = true

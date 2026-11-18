@@ -71,6 +71,19 @@ def test_openai_request_shape() -> None:
     assert "max_tokens" in vllm._params("hi", None, 50, None, None)
 
 
+def test_vllm_thinking_switch_and_budget() -> None:
+    def params(**cfg: object) -> dict[str, object]:
+        llm = OpenAICompatibleProvider(LLMConfig(provider="vllm", model="m", **cfg))  # type: ignore[arg-type]
+        return llm._params("hi", None, 50, None, None)
+
+    off = params(thinking=False)
+    assert off["extra_body"] == {"chat_template_kwargs": {"enable_thinking": False}}
+    assert off["max_tokens"] == 50
+    on = params(thinking=True, thinking_tokens=4000)
+    assert "extra_body" not in on and on["max_tokens"] == 4050
+    assert params()["max_tokens"] == 50  # left to the model: no extra budget
+
+
 class Verdict(BaseModel):
     solvable: bool
     issues: list[str]

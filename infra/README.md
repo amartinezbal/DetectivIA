@@ -6,15 +6,16 @@
 - `../docker-compose.yml` — local stack: backend, worker, frontend, Redis, Postgres, and
   (with `--profile gpu`) a vLLM OpenAI-compatible server for self-hosted models.
 
-- `modal/deploy.py` — the game API and Ollama on one Modal T4, for friends to play (below).
+- `modal/deploy.py` — the game API and vLLM (Qwen3.8-27B FP8) on one Modal L40S, for friends to play (below).
 
 ## Hosting on Modal + Cloudflare Pages
 
 ```bash
 uvx modal setup                                     # or: modal token set ... (once)
-uvx modal run infra/modal/deploy.py::pull_models    # once: models into the Volume, no GPU
+uvx modal run infra/modal/deploy.py::download_model # once: weights (~30 GB) into a Volume, no GPU
 DETECTIVIA_CORS_ORIGINS=https://<project>.pages.dev uvx modal deploy infra/modal/deploy.py
-curl https://<workspace>--detectivia-server-web.modal.run/health   # wakes it (cold start ~1 min)
+curl https://<workspace>--detectivia-server-web.modal.run/health   # wakes it (cold start: minutes)
+uvx modal run infra/modal/deploy.py::casegen --args "bench -n 4"  # casegen on the real model
 ```
 
 Page, on Cloudflare Pages (Git integration): root directory `frontend`, build command
