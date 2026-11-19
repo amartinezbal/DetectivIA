@@ -1,5 +1,6 @@
 """Case generation with a scripted LLM: structure, checks, repair loop, storage."""
 
+import asyncio
 import json
 import random
 from datetime import datetime
@@ -310,3 +311,28 @@ def test_ids_and_topics() -> None:
     )
     assert topics[:3] == ["argument", "trust", "money"]
     assert "julian" in topics and "solicitor" in topics
+
+
+async def test_characters_knowledge_is_written_at_once() -> None:
+    """Every character's knowledge is asked for together, not one call after another."""
+
+    class Overlapping(ScriptedLLM):
+        def __init__(self) -> None:
+            super().__init__()
+            self.in_flight = self.most_in_flight = 0
+
+        async def generate(self, prompt, **kwargs):
+            knowledge = (kwargs.get("json_schema") or {}).get("title") == "KnowledgeOut"
+            if knowledge:
+                self.in_flight += 1
+                self.most_in_flight = max(self.most_in_flight, self.in_flight)
+                await asyncio.sleep(0.01)
+                self.in_flight -= 1
+            return await super().generate(prompt, **kwargs)
+
+    llm = Overlapping()
+    result = await CaseGenerator(llm, None).generate(CaseSpec(knobs=all_knobs(0.5), seed=3))
+    assert result.report.status == "accepted"
+    characters = llm.stages.count("KnowledgeOut")
+    assert characters >= 3
+    assert llm.most_in_flight == characters

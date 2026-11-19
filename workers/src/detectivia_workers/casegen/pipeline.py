@@ -251,9 +251,12 @@ class CaseGenerator:
         await stages.timeline(llm, draft, stats)
         self._progress("clues")
         await stages.clues(llm, draft, stats)
-        for c in blueprint.characters:
-            self._progress(f"knowledge of {draft.name(c.slot)}")
-            await stages.knowledge(llm, draft, c, stats)
+        # Each character's knowledge reads only what is written above and their own row of
+        # the schedule, so all of them are written at once.
+        self._progress("knowledge")
+        await stages.together(
+            *(stages.knowledge(llm, draft, c, stats) for c in blueprint.characters)
+        )
 
         case = await self._build(draft, spec, report)
         if report.errors:
@@ -380,9 +383,14 @@ class CaseGenerator:
             for item in bp.items:
                 if item.role in (ItemRole.TESTIMONY, ItemRole.HANDOVER):
                     character_notes.setdefault(item.owner, [])
-        for slot, notes in character_notes.items():
-            c = bp.character(slot)
-            await attempt(
-                f"knowledge of {draft.name(slot)}",
-                partial(stages.knowledge, llm, draft, c, stats, notes or None),
+        # After the timeline and clues: characters' knowledge is written from them. Each
+        # attempt catches its own StageError, so one failed rewrite does not stop the rest.
+        await stages.together(
+            *(
+                attempt(
+                    f"knowledge of {draft.name(slot)}",
+                    partial(stages.knowledge, llm, draft, bp.character(slot), stats, notes or None),
+                )
+                for slot, notes in character_notes.items()
             )
+        )

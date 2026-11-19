@@ -5,7 +5,7 @@ import { LanguagePicker, languageName, type Translate, useI18n } from "./i18n";
 
 // What the generator reports it is writing, in the player's words.
 function stageLabel(stage: string, t: Translate): string {
-  if (stage.startsWith("knowledge of ")) return t("stage_knowledge", { name: stage.slice(13) });
+  if (stage === "knowledge") return t("stage_knowledge");
   if (stage.startsWith("review")) return t("stage_review");
   if (stage.startsWith("repair")) return t("stage_repair");
   const known = ["starting", "premise", "cast", "truth", "timeline", "clues"] as const;

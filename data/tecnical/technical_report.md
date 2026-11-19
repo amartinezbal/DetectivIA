@@ -373,7 +373,7 @@ CLI: `uv run detectivia-casegen generate | play | status | check | bench | eval-
 
 ```
 knobs -> blueprint -> premise -> schedule -> cast -> truth -> timeline -> clues
-      -> knowledge x character -> assemble (Case validation) -> lint + playtest bot
+      -> knowledge x character (all at once) -> assemble (Case validation) -> lint + playtest bot
       -> code checks on the texts -> checker LLM -> repair -> store
 ```
 
@@ -381,12 +381,12 @@ knobs -> blueprint -> premise -> schedule -> cast -> truth -> timeline -> clues
 |---|---|---|
 | Blueprint (`blueprint.py`) | code | The whole structure: number of suspects and witnesses, the killer, one required clue each for motive / means / opportunity (searchable, or held by a character), every reveal condition, red herrings (misleading clue + debunking clue + the target's secret), the killer's motive secret and confession. Uses slot ids. |
 | Schedule (`schedule.py`) | code | Built once the premise has named the places. A few fixed moments, each with a time, a place and the people present: a public gathering; the scene each testimony describes (killer and victim overheard for the motive, the killer preparing the means, the killer going in to the victim), witnessed by the character who holds that testimony; the murder, in the place where the body is found; where each red-herring suspect really was, alone; where everyone else was. From it: every timeline event, every alibi (and who corroborates it), the place of each false alibi, and the room where each searchable clue is found (`clue_places`: the means and opportunity clues at the scene, the clue that clears a suspect where that suspect really was, a misleading clue anywhere but there, the rest spread over other rooms and never where the killer claims to have been). Times are counted back from the discovery in fixed steps. |
-| Stages (`stages.py`) | generator LLM | The fiction, in small structured calls: the story behind the schedule, one sentence per moment, the evidence, and each character's statements (given their own row of the schedule). Each output is validated in code; problems are fed back and the model retries (3 attempts). The model does not choose a clue's room. What code can put right it does, instead of spending an attempt: a clock time outside the schedule is moved to the nearest schedule time, a testimony gets the time of the moment it describes, an over-long clue name is cut. If, on the last attempt, a statement or a searchable clue still has a sentence that puts people in a room at a time when they were elsewhere, code leaves that sentence out, or only takes its clock time out when too little would remain. What it cannot put right is retried and, being a heuristic, accepted on the last attempt (`Soft`): a room named for a moment when the people in the sentence were in another room, someone placed beside the speaker when the schedule has them elsewhere, an event that says its own witness saw nothing. |
+| Stages (`stages.py`) | generator LLM | The fiction, in small structured calls: the story behind the schedule, one sentence per moment, the evidence, and each character's statements (given their own row of the schedule; one call per character, all sent at once, since none reads another's: vLLM batches them for little more than the time of one). Each output is validated in code; problems are fed back and the model retries (3 attempts). The model does not choose a clue's room. What code can put right it does, instead of spending an attempt: a clock time outside the schedule is moved to the nearest schedule time, a testimony gets the time of the moment it describes, an over-long clue name is cut. If, on the last attempt, a statement or a searchable clue still has a sentence that puts people in a room at a time when they were elsewhere, code leaves that sentence out, or only takes its clock time out when too little would remain. What it cannot put right is retried and, being a heuristic, accepted on the last attempt (`Soft`): a room named for a moment when the people in the sentence were in another room, someone placed beside the speaker when the schedule has them elsewhere, an event that says its own witness saw nothing. |
 | Assemble (`draft.py`) | code | Ids from the invented names, slot references substituted, topics normalised, personality baselines and tactic susceptibility derived from the blueprint. Then strict `Case` validation. |
 | Lint + playtest (`checker.py`, `playtest.py`) | code | Generator rules (suspect cap, killer's alibi false, evidence nameable by the player, nobody in two places at once). A scripted detective plays the case through the real `GameSession` and must obtain every reachable clue; its turn count is the case's *par*. |
 | Code checks on the texts (`checker.text_findings`) | code | On the assembled case: a clock time that is not a moment of the timeline (major in a generated case), a briefing that names the killer and not the other suspects (major), and rooms or companions that disagree with the timeline (minor: heuristics, reported but never the reason a case is lost). `check` runs them on any case file. |
-| Checker (`checker.py`) | checker LLM | One verdict per text in four checks: spoilers in public text, each key clue proves its aspect, timeline agrees with the story, each character's statements agree with both. A spoiler finding blocks the case only if the quoted words name the killer or the text is the killer's own description. A check the model cannot answer is a failure, not a pass. After a repair only the texts that changed are read again; findings on unchanged texts are carried over. |
-| Repair (`pipeline.py`) | both | Each major finding goes back to the stage that wrote that text; re-assemble and re-review, 2 rounds. No round starts after 10 minutes (`max_seconds`): the case is abandoned with "time limit". Major findings left = rejected. |
+| Checker (`checker.py`) | checker LLM | One verdict per text in four checks: spoilers in public text, each key clue proves its aspect, timeline agrees with the story, each character's statements agree with both. The checks only read the case, so they are all asked at once (`stages.together`). A spoiler finding blocks the case only if the quoted words name the killer or the text is the killer's own description. A check the model cannot answer is a failure, not a pass. After a repair only the texts that changed are read again; findings on unchanged texts are carried over. |
+| Repair (`pipeline.py`) | both | Each major finding goes back to the stage that wrote that text (timeline and clues first, then every character to rewrite at once); re-assemble and re-review, 2 rounds. No round starts after 10 minutes (`max_seconds`): the case is abandoned with "time limit". Major findings left = rejected. |
 
 Storage: accepted cases in `data/cases/generated/`, a report per case in
 `data/casegen/reports/`, rejected drafts in `data/casegen/rejected/` (git-ignored).
@@ -589,21 +589,25 @@ Goal: NPCs shouldn't repeat themselves, but should stay true to their personalit
 player shares one GPU and vLLM batches their requests (`--max-num-seqs 16`).
 
 - **One model for every role:** Qwen3.8-27B, the official FP8 build
-  (`Qwen/Qwen3.8-27B-FP8`; FP8 runs natively on Ada). Thinking is set per role in
-  `DETECTIVIA_LLM_PROFILES`: off for `npc`, `classifier` and `judge` (latency; temperature
-  0.7 / top_p 0.8 for the voice, 0 for the other two), on for `case_generator` and
-  `case_checker` (temperature 1.0 / top_p 0.95, as the model card recommends, and 8192
-  thinking tokens on top of each call's `max_tokens`). The vLLM provider sends
+  (`Qwen/Qwen3.8-27B-FP8`; FP8 runs natively on Ada). Thinking is off for every role
+  (`DETECTIVIA_LLM_PROFILES`; temperature 0.7 / top_p 0.8 for the voice and the case
+  writer, 0 for the classifier, judge and case checker), so a case takes about 5 minutes
+  (§7d.1). The vLLM provider sends
   `chat_template_kwargs.enable_thinking=false` when thinking is off; with
   `--reasoning-parser qwen3` the thoughts never reach the reply text.
 - **vLLM next to the API, not behind its own endpoint:** Modal answers a web request
-  longer than 150 s with a redirect, and a thinking call of the case writer can be longer.
+  longer than 150 s with a redirect, and a case-generation call can be longer.
   vLLM listens on 127.0.0.1:8001 inside the container; it has its own virtualenv
   (`/opt/vllm`, pinned version) so its dependencies do not decide the app's. Flags:
   `--language-model-only` (no vision tower: more KV cache), `--max-model-len 32768`,
   `--kv-cache-dtype fp8`, `--enable-prefix-caching` (a character's persona is the same
-  prefix every turn). `DETECTIVIA_VLLM_ARGS` adds flags at deploy time (e.g. MTP
-  speculative decoding).
+  prefix every turn), and MTP speculative decoding by default
+  (`--speculative-config '{"method": "mtp", "num_speculative_tokens": 3}'`: the model's
+  own multi-token-prediction head drafts 3 tokens, ~2.5 are accepted per step, one
+  request goes from 25 to 75-85 tokens/s). `DETECTIVIA_VLLM_ARGS`, read when you deploy
+  and baked into the image, replaces these extra flags (`""` turns MTP off). `casegen`
+  takes `--vllm-args` and `--profiles` (JSON merged over the deployed roles) to measure a
+  setting for one run before deploying it.
 - **Weights and start:** `download_model` (CPU) fills the `detectivia-hf` Volume once;
   the server then starts offline from it. `@modal.enter` waits for vLLM's `/health`.
   Compiled kernels are kept in `detectivia-vllm-cache`, so only the first start compiles.
@@ -627,6 +631,25 @@ player shares one GPU and vLLM batches their requests (`--max-num-seqs 16`).
 - **If the characters are too slow for voice:** swap the `npc` profile to a mixture-of-
   experts model (Qwen3.6-35B-A3B or Gemma 4 26B-A4B, ~3–4B active parameters). It does
   not fit on the same L40S next to the 27B, so it would need a second vLLM server.
+
+### 7d.1 Generation time on Modal (2026-11-19)
+
+With thinking on for the writer and the checker (8192 thinking tokens), Qwen3.8-27B on the
+L40S generated at ~25 tokens/s on one request and a single stage call took up to 6
+minutes: a case took over half an hour. Changes, measured with `bench -n 3 --seed 1` on
+Modal (runs stopped early, so few cases):
+
+- **Independent calls at once** (`stages.together`): every character's knowledge, every
+  check of a review, and every character rewrite in a repair. vLLM batches them, so a
+  round costs about one call.
+- **Writer without thinking** (parallel, checker with 2048 thinking tokens, no MTP): 3
+  cases, ~400 s each, of which ~130 s writing and ~280 s review; 1 accepted, 2 rejected
+  because a checker reply was cut off (`thinking_tokens` is room added to `max_tokens`, not
+  a cap: the thoughts used it all). The same cut-off failed a 2048-token writer at `cast`.
+- **Plus MTP:** the first case took 259 s, rejected by the same checker cut-off.
+- **Deployed:** thinking off for the checker too, MTP on. Not benched: the owner chose
+  the 5-minute target and reviews generated cases by hand; whether the checker without
+  thinking misses more on this model can be measured with `eval-checker`.
 
 ## 9. Tests (`packages/core/tests`, 118; `backend/tests`, 4; `workers/tests`, 65)
 
@@ -689,6 +712,7 @@ every bug in §10 passed the fake-LLM tests.
 | Checker gives a verdict per text, with verified quotes | Small reviewers default to "no problems" and hallucinate findings | An open "list the problems" review |
 | Difficulty as 8 learned knobs, only the suspect cap (5) fixed | Difficulty should follow the player, not be hand-set | Fixed difficulty tiers |
 | One model, Qwen3.8-27B FP8 on a Modal L40S, for every role; thinking on only for the case writer and checker (2026-11-18) | The owner's choice: a much stronger model than the local ones, one model on one GPU. Replaces the local pair for hosted play; reverses "a checker from another family" and "no thinking for the checker", which were measured on qwen3:14b and must be re-measured here (`eval-checker`) | Keeping mistral-nemo + qwen3:14b hosted on a T4 |
+| No thinking for the case writer and checker on Modal, MTP on (2026-11-19) | With thinking a case took over half an hour on the L40S and the checker's reply was often cut off by its thoughts, losing the case; without it, about 5 minutes (§7d.1). The owner judges case quality by hand | A bigger thinking budget for the checker (~+25 s per review round with MTP); an H100; a mixture-of-experts model |
 | Z3 for the logic of a case (2026-11-18) | Timeline possibility and a single convictable suspect are logic, not language: a solver gives a proof or a named contradiction (unsat core); no LLM noise | Asking the checker LLM; hand-written graph checks |
 | Tiny online learner (linear player model) for the knobs | A handful of plays per player; must adapt fast and be inspectable | Deep RL (far too little data) |
 
@@ -723,8 +747,9 @@ every bug in §10 passed the fake-LLM tests.
 - **Generated cases are consistent, not clever:** the checker catches plain contradictions
   (wrong person, time, place, spoilers), not plot holes such as a body found in a different
   room from the murder with nobody moving it. Read a case before giving it to other players.
-- **Hosted (Modal) on Qwen3.8-27B is unmeasured:** turn latency, case-generation time
-  with thinking, cold start, and every prompt (they were tuned on mistral-nemo and
+- **Hosted (Modal) on Qwen3.8-27B is barely measured:** generation time is (§7d.1), but
+  not the quality of cases written and checked without thinking (the owner reviews them by
+  hand), turn latency, cold start, and every prompt (they were tuned on mistral-nemo and
   qwen3:14b) still have to be checked on the new model with `bench`, `eval-checker` and
   play. Writer and checker are now the same model, so the checker reviews its own text
   (§11). All players share one
@@ -751,7 +776,7 @@ every bug in §10 passed the fake-LLM tests.
 7. **RL on NPCs:** a policy that emits `StrategyPatch`es between levels from the logged
    turns, alongside the case-structure knobs.
 8. **Performance:** upgrade the NVIDIA driver (CUDA); consider running the classifier and a
-   prefetch in parallel; run the per-character generator calls in parallel.
+   prefetch in parallel.
 9. **Fine-tune** the classifier and judge first (measurable labels), then an NPC model on
    good turns, and serve via vLLM. It's a config switch (`DETECTIVIA_LLM_PROFILES`).
 

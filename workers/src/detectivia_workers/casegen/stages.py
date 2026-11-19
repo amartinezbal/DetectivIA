@@ -15,9 +15,10 @@ time that is not in the schedule), and otherwise left for the checker.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import random
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import TypeVar
 
@@ -67,6 +68,7 @@ from .schedule import (
 logger = logging.getLogger(__name__)
 
 T = TypeVar("T", bound=BaseModel)
+R = TypeVar("R")
 
 THEMES = (
     "a 1920s English country house during a storm",
@@ -142,6 +144,20 @@ class Stats:
             if response.timings.load_s >= SWAP_SECONDS:
                 use.loads += 1
                 use.load_seconds += response.timings.load_s
+
+
+async def together(*calls: Awaitable[R]) -> list[R]:
+    """Run independent LLM calls at once (vLLM batches them at little cost per call), in
+    order. If one fails, the others are cancelled and that error is raised as it is, so
+    callers catch ``StageError`` the same as for a single call."""
+    tasks = [asyncio.ensure_future(c) for c in calls]
+    try:
+        return list(await asyncio.gather(*tasks))
+    except BaseException:
+        for t in tasks:
+            t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        raise
 
 
 async def ask(

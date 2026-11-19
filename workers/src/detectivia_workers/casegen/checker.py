@@ -38,7 +38,7 @@ from detectivia_core.models import Case, Character, CharacterRole, Disclosure, T
 from .difficulty import MAX_SUSPECTS
 from .logic import logic_check
 from .schedule import Schedule, misplaced, misplaced_rooms, unknown_times
-from .stages import StageError, Stats, ask
+from .stages import StageError, Stats, ask, together
 
 logger = logging.getLogger(__name__)
 
@@ -377,14 +377,20 @@ class LLMChecker:
                 for c in case.characters
             ),
         ]
-        for name, check in checks:
-            if only is not None and name not in only:
-                continue
+        selected = [(n, c) for n, c in checks if only is None or n in only]
+
+        async def run(check: _Check) -> list[Finding] | Exception | None:
             try:
-                found = await check(case, stats)
+                return await check(case, stats)
             except (StageError, LLMError) as exc:
+                return exc
+
+        # The checks only read the case: all of them are asked at once, results kept in order.
+        results = await together(*(run(check) for _, check in selected))
+        for (name, _), found in zip(selected, results, strict=True):
+            if isinstance(found, Exception):
                 # Not a pass: a case whose review could not be completed is not accepted.
-                logger.warning("check %s failed: %s", name, exc)
+                logger.warning("check %s failed: %s", name, found)
                 review.failed_checks.append(name)
                 continue
             if found is None:

@@ -47,7 +47,7 @@ const en = {
   stage_truth: "Deciding what really happened",
   stage_timeline: "Writing the evening, hour by hour",
   stage_clues: "Planting the evidence",
-  stage_knowledge: "Writing what {name} knows",
+  stage_knowledge: "Writing what everyone knows",
   stage_review: "Checking the case for mistakes",
   stage_repair: "Rewriting a mistake",
 
@@ -209,7 +209,7 @@ const es: Record<Key, string> = {
   stage_truth: "Decidiendo lo que ocurrió de verdad",
   stage_timeline: "Escribiendo la noche, hora a hora",
   stage_clues: "Colocando las pruebas",
-  stage_knowledge: "Escribiendo lo que sabe {name}",
+  stage_knowledge: "Escribiendo lo que sabe cada persona",
   stage_review: "Revisando el caso en busca de errores",
   stage_repair: "Reescribiendo un error",
 

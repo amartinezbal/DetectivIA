@@ -5,11 +5,11 @@
     uvx modal run infra/modal/deploy.py::casegen --args "bench -n 4"   # casegen on the real model
 
 One model plays every role: Qwen3.8-27B (official FP8 build) on an L40S (48 GB; FP8 runs
-natively on Ada). Thinking is switched per request through the LLM profiles: off for the
-characters, the classifier and the in-game judge (latency), on for the case writer and the
-case checker. vLLM runs next to the API on localhost, not behind its own web endpoint:
-Modal answers a web request that takes longer than 150 s with a redirect, and one thinking
-call of the case writer can take longer than that.
+natively on Ada). Thinking is off for every role, the case writer and checker included,
+so a case is generated in about 5 minutes (with thinking it took over half an hour on this
+GPU); MTP speculative decoding is on by default. vLLM runs next to the API on localhost,
+not behind its own web endpoint: Modal answers a web request that takes longer than 150 s
+with a redirect, and a case-generation call can take longer than that.
 
 One container (max_containers=1) serves every player: requests are async and vLLM batches
 them. Games are kept in that container's memory, so a game ends when it scales down after
@@ -20,6 +20,7 @@ vLLM's compiled kernels in ``detectivia-vllm-cache`` (later starts skip the comp
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import shlex
@@ -37,9 +38,19 @@ VLLM_VERSION = "0.33.0"
 MODEL_REPO = "Qwen/Qwen3.8-27B-FP8"
 MODEL_NAME = "qwen3.8-27b"  # what the app asks vLLM for
 MAX_MODEL_LEN = 32768
-# Extra `vllm serve` flags, read when you deploy, e.g. speculative decoding:
-#   DETECTIVIA_VLLM_ARGS='--speculative-config '"'"'{"method":"mtp","num_speculative_tokens":3}'"'"''
-EXTRA_VLLM_ARGS = os.environ.get("DETECTIVIA_VLLM_ARGS", "")
+# Extra `vllm serve` flags, read when you deploy. By default MTP speculative decoding: the
+# model's own multi-token-prediction head drafts 3 tokens, ~2.5 accepted per step, about 3x
+# faster on one request (25 -> 75-85 tokens/s). DETECTIVIA_VLLM_ARGS="" turns it off. The
+# JSON must stay inside single quotes: the flags are split like a shell command line.
+MTP_ARGS = (
+    "--speculative-config '" + json.dumps({"method": "mtp", "num_speculative_tokens": 3}) + "'"
+)
+# The image carries them base64-encoded: Modal writes image variables into a Dockerfile ENV
+# line, which cannot parse the quotes. The container reads them back from there.
+if modal.is_local():
+    EXTRA_VLLM_ARGS = os.environ.get("DETECTIVIA_VLLM_ARGS", MTP_ARGS)
+else:
+    EXTRA_VLLM_ARGS = base64.b64decode(os.environ.get("DETECTIVIA_VLLM_ARGS_B64", "")).decode()
 
 # Only this file's own machine has the repository; in the container it is under /app.
 ROOT = Path(__file__).resolve().parents[2] if modal.is_local() else Path("/app")
@@ -50,16 +61,19 @@ SEED_DIR = "/app/seed"
 VLLM_PORT = 8001
 VLLM_URL = f"http://127.0.0.1:{VLLM_PORT}"
 
-# Sampling as the model card recommends for each mode. Thoughts count as generated tokens:
-# thinking_tokens is allowed on top of each call's max_tokens.
+# Sampling as the model card recommends for non-thinking mode. Thinking is off everywhere:
+# for the case writer and checker it made a case take over half an hour, and the checker's
+# answer was often cut off by its own thoughts (thinking_tokens is room added to max_tokens,
+# not a cap on the thoughts), which loses the case. To try it again for one run:
+#   casegen --profiles '{"case_checker": {"thinking": true, "temperature": 1.0,
+#                        "top_p": 0.95, "thinking_tokens": 4096}}'
 _NO_THINKING = {"thinking": False, "temperature": 0.7, "top_p": 0.8}
-_THINKING = {"thinking": True, "temperature": 1.0, "top_p": 0.95, "thinking_tokens": 8192}
 PROFILES = {
     "npc": _NO_THINKING,
     "classifier": {**_NO_THINKING, "temperature": 0.0},
     "judge": {**_NO_THINKING, "temperature": 0.0},
-    "case_generator": {**_THINKING, "timeout_s": 900},
-    "case_checker": {**_THINKING, "timeout_s": 900},
+    "case_generator": {**_NO_THINKING, "timeout_s": 900},
+    "case_checker": {**_NO_THINKING, "temperature": 0.0, "timeout_s": 900},
 }
 APP_ENV = {
     "DETECTIVIA_DATA_DIR": DATA_DIR,
@@ -72,6 +86,8 @@ APP_ENV = {
     "DETECTIVIA_LLM_PROFILES": json.dumps(PROFILES),
     # The page's address on Cloudflare Pages (comma-separated), read when you deploy.
     "DETECTIVIA_CORS_ORIGINS": os.environ.get("DETECTIVIA_CORS_ORIGINS", ""),
+    # Read on your machine when you deploy; the container only sees the image's variables.
+    "DETECTIVIA_VLLM_ARGS_B64": base64.b64encode(EXTRA_VLLM_ARGS.encode()).decode(),
     "HF_HOME": HF_DIR,
     # Kernels FlashInfer compiles are kept in the cache Volume, not redone every start.
     "FLASHINFER_WORKSPACE_BASE": f"{VLLM_CACHE_DIR}/flashinfer",
@@ -129,7 +145,7 @@ VOLUMES = {HF_DIR: hf_volume, VLLM_CACHE_DIR: vllm_cache, DATA_DIR: data_volume}
 # --- vLLM ---------------------------------------------------------------------------------
 
 
-def _vllm_command() -> list[str]:
+def _vllm_command(extra: str = EXTRA_VLLM_ARGS) -> list[str]:
     return [
         "/opt/vllm/bin/vllm",
         "serve",
@@ -147,18 +163,18 @@ def _vllm_command() -> list[str]:
         "--max-num-seqs", "16",
         # Every turn of a character repeats its persona: the shared prefix is computed once.
         "--enable-prefix-caching",
-        *shlex.split(EXTRA_VLLM_ARGS),
+        *shlex.split(extra),
     ]  # fmt: skip
 
 
-def _start_vllm(timeout_s: float = 1200) -> subprocess.Popen[bytes]:
+def _start_vllm(extra: str = EXTRA_VLLM_ARGS, timeout_s: float = 1200) -> subprocess.Popen[bytes]:
     env = {
         **os.environ,
         "HF_HUB_OFFLINE": "1",  # the weights come from the Volume
         # vLLM's own tools (ninja, for kernels it compiles on first use) are in its venv.
         "PATH": f"/opt/vllm/bin:{os.environ.get('PATH', '')}",
     }
-    server = subprocess.Popen(_vllm_command(), env=env)
+    server = subprocess.Popen(_vllm_command(extra), env=env)
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         if server.poll() is not None:
@@ -226,14 +242,23 @@ class Server:
 
 
 @app.function(gpu=GPU, volumes=VOLUMES, cpu=4.0, memory=32768, timeout=6 * 3600)
-def casegen(args: str = "bench -n 4") -> None:
+def casegen(args: str = "bench -n 4", profiles: str = "", vllm_args: str | None = None) -> None:
     """Run ``detectivia-casegen <args>`` next to the model, e.g. ``bench``, ``eval-checker``
     or ``generate``. Output goes to the data Volume:
-    ``uvx modal volume get detectivia-data casegen/bench`` brings it home."""
-    server = _start_vllm()
+    ``uvx modal volume get detectivia-data casegen/bench`` brings it home.
+
+    ``profiles`` (JSON) changes the deployed role settings for this run only, to measure
+    them before deploying, e.g. ``--profiles '{"case_generator": {"thinking": false}}'``.
+    ``vllm_args`` replaces the deployed extra ``vllm serve`` flags for this run."""
+    merged = {
+        role: {**settings, **json.loads(profiles or "{}").get(role, {})}
+        for role, settings in PROFILES.items()
+    }
+    env = {**os.environ, "DETECTIVIA_LLM_PROFILES": json.dumps(merged)}
+    server = _start_vllm(EXTRA_VLLM_ARGS if vllm_args is None else vllm_args)
     try:
         _seed_cases()
-        subprocess.run(["detectivia-casegen", *args.split()], check=True, cwd=DATA_DIR)
+        subprocess.run(["detectivia-casegen", *args.split()], check=True, cwd=DATA_DIR, env=env)
     finally:
         data_volume.commit()
         server.terminate()
